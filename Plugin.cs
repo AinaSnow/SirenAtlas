@@ -1,0 +1,144 @@
+using Dalamud.Game.Command;
+using Dalamud.Plugin;
+using Dalamud.Plugin.Services;
+using SirenAtlas.Automation;
+using SirenAtlas.Catalog;
+using SirenAtlas.Ipc;
+using SirenAtlas.Runtime;
+using SirenAtlas.Ui;
+
+namespace SirenAtlas;
+
+public sealed class Plugin : IDalamudPlugin
+{
+    private const string CommandName = "/satlas";
+
+    private readonly IDalamudPluginInterface pi;
+    private readonly ICommandManager commands;
+    private readonly IFramework framework;
+    private readonly Configuration config;
+    private readonly AtlasLogger logger;
+    private readonly GameStateReader state;
+    private readonly IpcBridge ipc;
+    private readonly Orchestrator orchestrator;
+    private readonly MainWindow mainWindow;
+    private bool hooksRegistered;
+    private bool needsInitialRefresh = true;
+    private DateTime nextTickUtc = DateTime.MinValue;
+    private DateTime nextPassiveRefreshUtc = DateTime.MinValue;
+
+    public Plugin(
+        IDalamudPluginInterface pi,
+        ICommandManager commands,
+        IFramework framework,
+        IGameGui gui,
+        IDataManager data,
+        IClientState clientState,
+        IObjectTable objects,
+        ICondition condition,
+        IFateTable fateTable,
+        IPluginLog log)
+    {
+        this.pi = pi;
+        this.commands = commands;
+        this.framework = framework;
+
+        config = pi.GetPluginConfig() as Configuration ?? new Configuration();
+        var pluginDir = pi.AssemblyLocation.DirectoryName ?? AppContext.BaseDirectory;
+        logger = new AtlasLogger(pi.GetPluginConfigDirectory(), log);
+
+        try
+        {
+            state = new GameStateReader(data, gui, clientState, objects, condition, log);
+            var catalog = new AtlasCatalog(data, state, pluginDir, log);
+            var aetherytes = new AetheryteResolver(data, state);
+            ipc = new IpcBridge(pi, commands, log);
+            var addons = new AddonHelper(gui, objects, logger);
+            orchestrator = new Orchestrator(config, catalog, state, aetherytes, ipc, addons, fateTable, commands, logger);
+            mainWindow = new MainWindow(pi, config, catalog, state, ipc, orchestrator, logger);
+
+            commands.AddHandler(CommandName, new CommandInfo(OnCommand)
+            {
+                HelpMessage = "打开 Siren Atlas 幻卡编排器；/satlas start 启动巡航；/satlas unlock 一键解锁前置；/satlas stop 急停。",
+            });
+
+            pi.UiBuilder.Draw += mainWindow.Draw;
+            pi.UiBuilder.OpenMainUi += Show;
+            pi.UiBuilder.OpenConfigUi += Show;
+            framework.Update += OnUpdate;
+            hooksRegistered = true;
+
+            logger.Info("Init", $"SirenAtlas 初始化完成，日志文件：{logger.LogFilePath}");
+        }
+        catch
+        {
+            Dispose();
+            throw;
+        }
+    }
+
+    private void Show() => mainWindow.Visible = true;
+
+    private void OnCommand(string command, string args)
+    {
+        var arg = args.Trim().ToLowerInvariant();
+        switch (arg)
+        {
+            case "stop":
+                orchestrator.Stop("命令 /satlas stop 急停");
+                break;
+            case "start":
+                mainWindow.Visible = true;
+                orchestrator.StartCampaign();
+                break;
+            case "unlock":
+                mainWindow.Visible = true;
+                orchestrator.StartUnlockAllQuests();
+                break;
+            default:
+                mainWindow.Visible = !mainWindow.Visible;
+                if (mainWindow.Visible)
+                    orchestrator.RefreshCatalogNow();
+                break;
+        }
+    }
+
+    private void OnUpdate(IFramework _)
+    {
+        if (needsInitialRefresh)
+        {
+            needsInitialRefresh = false;
+            if (state.IsPlayerAvailable)
+                orchestrator.RefreshCatalogNow();
+        }
+
+        var now = DateTime.UtcNow;
+        if (now < nextTickUtc) return;
+        nextTickUtc = now.AddMilliseconds(100);
+
+        orchestrator.Tick();
+
+        if (mainWindow.Visible && !orchestrator.CampaignRunning && now >= nextPassiveRefreshUtc)
+        {
+            nextPassiveRefreshUtc = now.AddSeconds(5);
+            if (state.IsPlayerAvailable)
+                orchestrator.RefreshCatalogNow();
+        }
+    }
+
+    public void Dispose()
+    {
+        if (hooksRegistered)
+        {
+            hooksRegistered = false;
+            framework.Update -= OnUpdate;
+            pi.UiBuilder.Draw -= mainWindow.Draw;
+            pi.UiBuilder.OpenMainUi -= Show;
+            pi.UiBuilder.OpenConfigUi -= Show;
+            commands.RemoveHandler(CommandName);
+        }
+        orchestrator?.Dispose();
+        ipc?.Dispose();
+        logger?.Dispose();
+    }
+}

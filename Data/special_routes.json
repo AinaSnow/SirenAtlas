@@ -1,0 +1,97 @@
+{
+  "schemaVersion": 2,
+  "battlehallTerritoryId": 579,
+  "battlehallCfcId": 195,
+  "manualOnlyTerritories": [
+    { "territoryTypeId": 732, "label": "禁地优雷卡 常风之地" },
+    { "territoryTypeId": 763, "label": "禁地优雷卡 恒冰之地" },
+    { "territoryTypeId": 795, "label": "禁地优雷卡 涌火之地" },
+    { "territoryTypeId": 827, "label": "禁地优雷卡 丰水之地" },
+    { "territoryTypeId": 920, "label": "南方博兹雅战线" },
+    { "territoryTypeId": 975, "label": "扎杜诺尔高原" },
+    { "territoryTypeId": 1055, "label": "无人岛" },
+    { "territoryTypeId": 1252, "label": "新月岛 南征" }
+  ],
+  "multiAreaRoutes": [
+    {
+      "id": "fortemps_manor",
+      "name": "福尔唐伯爵府",
+      "arrivalTerritoryIds": [433],
+      "steps": [
+        { "kind": "Teleport", "aetheryteId": 70, "territoryTypeId": 418 },
+        { "kind": "Aethernet", "aethernetShardId": 87, "expectedTerritoryIds": [419] },
+        { "kind": "MoveTo", "territoryTypeId": 419, "x": 11.5, "y": 11.0, "isMapCoords": true, "fly": false, "range": 5.0, "objectDataIds": [1011217] },
+        { "kind": "Interact", "objectDataIds": [1011217], "range": 6.0, "dismount": true },
+        { "kind": "WaitZone", "expectedTerritoryIds": [433] }
+      ]
+    },
+    {
+      "id": "doman_enclave",
+      "name": "多玛飞地",
+      "directAetheryteId": 127,
+      "arrivalTerritoryIds": [759, 739, 682],
+      "steps": [
+        { "kind": "Teleport", "aetheryteId": 107, "territoryTypeId": 614 },
+        { "kind": "MoveTo", "territoryTypeId": 614, "x": 13.8, "y": 7.2, "isMapCoords": true, "fly": true, "range": 6.0, "objectDataIds": [1019200] },
+        { "kind": "Interact", "objectDataIds": [1019200], "range": 7.0, "dismount": true },
+        { "kind": "WaitZone", "expectedTerritoryIds": [759, 739, 682] }
+      ]
+    },
+    {
+      "id": "gangos",
+      "name": "甘戈斯",
+      "arrivalTerritoryIds": [915],
+      "steps": [
+        { "kind": "Teleport", "aetheryteId": 127, "territoryTypeId": 759 },
+        { "kind": "Aethernet", "aethernetShardId": 162, "expectedTerritoryIds": [759], "optional": true },
+        { "kind": "MoveTo", "territoryTypeId": 759, "x": 127.286, "y": -4.179, "z": 98.687, "isMapCoords": false, "fly": false, "range": 5.0, "objectDataIds": [1032884, 1032869] },
+        { "kind": "Interact", "objectDataIds": [1032884, 1032869], "range": 6.0, "dismount": true },
+        { "kind": "WaitZone", "expectedTerritoryIds": [915] }
+      ]
+    },
+    {
+      "id": "terncliff",
+      "name": "特恩克里夫",
+      "arrivalTerritoryIds": [919],
+      "steps": [
+        { "kind": "Teleport", "aetheryteId": 102, "territoryTypeId": 621 },
+        { "kind": "MoveTo", "territoryTypeId": 621, "x": -533.422, "y": 8.189, "z": -46.318, "isMapCoords": false, "fly": true, "range": 5.0, "objectDataIds": [1035243, 1033637] },
+        { "kind": "Interact", "objectDataIds": [1035243, 1033637], "range": 6.0, "dismount": true },
+        { "kind": "WaitZone", "expectedTerritoryIds": [919] }
+      ]
+    },
+    {
+      "id": "jeuno_first_walk",
+      "name": "朱诺下层",
+      "arrivalTerritoryIds": [1264, 1265, 1247],
+      "steps": [
+        { "kind": "Teleport", "aetheryteId": 206, "territoryTypeId": 1189 },
+        { "kind": "MoveTo", "territoryTypeId": 1189, "x": -527.2, "y": -152.4, "z": 668.5, "isMapCoords": false, "fly": true, "range": 5.0, "objectDataIds": [2014450] },
+        { "kind": "Interact", "objectDataIds": [2014450], "range": 6.0, "dismount": true },
+        { "kind": "WaitZone", "expectedTerritoryIds": [1264, 1265, 1247] }
+      ]
+    },
+    {
+      "id": "rising_stones",
+      "name": "石之家",
+      "arrivalTerritoryIds": [351],
+      "steps": [
+        { "kind": "Teleport", "aetheryteId": 24, "territoryTypeId": 156 },
+        { "kind": "MoveTo", "territoryTypeId": 156, "x": 22.0, "y": 8.4, "isMapCoords": true, "fly": false, "range": 4.0, "objectDataIds": [2002881] },
+        { "kind": "Interact", "objectDataIds": [2002881], "range": 5.0, "dismount": true },
+        { "kind": "WaitZone", "expectedTerritoryIds": [351] }
+      ]
+    },
+    {
+      "id": "yok_huy_altar",
+      "name": "ジィゴーテー拝壇",
+      "arrivalTerritoryIds": [1297],
+      "steps": [
+        { "kind": "Teleport", "aetheryteId": 201, "territoryTypeId": 1187 },
+        { "kind": "MoveTo", "territoryTypeId": 1187, "x": 496.117, "y": 142.250, "z": 801.602, "isMapCoords": false, "fly": true, "range": 5.0, "objectDataIds": [1054640] },
+        { "kind": "Interact", "objectDataIds": [1054640], "range": 6.0, "dismount": true },
+        { "kind": "WaitZone", "expectedTerritoryIds": [1297] }
+      ]
+    }
+  ]
+}
