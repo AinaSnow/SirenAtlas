@@ -24,6 +24,9 @@ public sealed class MainWindow(
     private int npcFilter = 1; // 0=全部, 1=缺卡可打, 2=限时等待, 3=未解锁, 4=特殊区域, 5=已完成
     private string combatSearch = "";
     private int combatFilter = 1; // 0=全部, 1=缺卡可自动, 2=FATE, 3=缺卡需手动/无路径, 4=已完成
+    private string shopSearch = "";
+    private int shopFilter = 0; // 0=缺卡(直兑+独占卡包), 1=当前可立即兑换, 2=仅直接兑换, 3=仅MGP卡包, 4=前置未解锁, 5=已拥有, 6=全部
+    private int shopCategoryIndex = 0; // 0=全部来源, 1..N=catalog.ShopCategories
     private string engineCheckResult = "";
     private Task<string>? engineCheckTask;
 
@@ -71,6 +74,14 @@ public sealed class MainWindow(
                 if (ImGui.BeginTabItem($"副本与 FATE 掉落 ({catalog.CombatTargets.Count(c => c.HasMissingCards)}/{catalog.CombatTargets.Count})"))
                 {
                     DrawCombatTab();
+                    ImGui.EndTabItem();
+                }
+
+                var shopPrimary = catalog.ShopCards.Where(s => s.Kind == ShopAcquisitionKind.DirectExchange || s.IsPackExclusive).ToList();
+                var shopMissing = shopPrimary.Count(s => !s.IsOwned);
+                if (ImGui.BeginTabItem($"NPC 兑换与购买 ({shopMissing}/{shopPrimary.Count})"))
+                {
+                    DrawShopTab();
                     ImGui.EndTabItem();
                 }
 
@@ -157,9 +168,13 @@ public sealed class MainWindow(
         var etMin = EorzeaTime.GetCurrentMinutesOfDay(DateTime.UtcNow);
         var opts = config.ToSchedulerOptions(state.PlayerLevel);
         var npcReadyCount = catalog.Npcs.Count(n => TargetScheduler.EvaluateNpc(n, etMin, opts, orchestrator.Fuses, state.CurrentTerritoryId) == NpcAvailability.Ready);
+        var directMissing = catalog.ShopCards.Count(s => s.Kind == ShopAcquisitionKind.DirectExchange && !s.IsOwned);
+        var packExclMissing = catalog.ShopCards.Count(s => s.Kind == ShopAcquisitionKind.CardPack && s.IsPackExclusive && !s.IsOwned);
+        var shopReadyNow = catalog.ShopCards.Count(s => ShopCatalogRules.MatchesShopFilter(s, 1));
 
         ImGui.Text($"NPC 轨道：缺卡 {npcMissingCards} 张，当前可直接挑战 {npcReadyCount} 位 NPC");
         ImGui.Text($"战斗轨道：缺卡 {combatMissingCards} 张，当前 AutoDuty 有路径且已解锁副本 {dutyReadyCount} 个");
+        ImGui.Text($"商店兑换：缺卡 {directMissing + packExclMissing} 张（直接兑换 {directMissing} 张，独占卡包 {packExclMissing} 张；当前可立即兑换 {shopReadyNow} 张）");
         ImGui.Text($"角色资源：背包空位 {state.GetFreeInventorySlots()} | MGP {state.GetMgp():N0} | 等级 Lv.{state.PlayerLevel}");
 
         ImGui.Separator();
@@ -413,6 +428,200 @@ public sealed class MainWindow(
         }
 
         ImGui.EndTable();
+    }
+
+    private void DrawShopTab()
+    {
+        ImGui.SetNextItemWidth(220);
+        ImGui.InputText("搜索卡名 / NPC / 区域 / 货币##shop", ref shopSearch, 64);
+        ImGui.SameLine();
+        ImGui.SetNextItemWidth(205);
+        ImGui.Combo(
+            "筛选##shop",
+            ref shopFilter,
+            "缺卡（直接兑换 + 独占卡包）\0缺卡且当前可立即兑换\0仅直接兑换（全部）\0仅 MGP 卡包（含可替代掉落）\0前置未解锁（缺卡）\0已拥有\0全部（直接兑换 + 独占卡包）\0");
+
+        var categories = catalog.ShopCategories;
+        if (shopCategoryIndex > categories.Count)
+            shopCategoryIndex = 0;
+
+        ImGui.SameLine();
+        ImGui.SetNextItemWidth(120);
+        var catComboItems = "全部分类\0" + string.Join('\0', categories) + "\0";
+        ImGui.Combo("分类##shopCat", ref shopCategoryIndex, catComboItems);
+
+        var selectedCategory = shopCategoryIndex > 0 && shopCategoryIndex <= categories.Count
+            ? categories[shopCategoryIndex - 1]
+            : null;
+
+        var filtered = new List<ShopCardRecord>(catalog.ShopCards.Count);
+        foreach (var item in catalog.ShopCards)
+        {
+            if (!ShopCatalogRules.MatchesShopFilter(item, shopFilter)) continue;
+            if (selectedCategory != null && !string.Equals(item.CategoryLabel, selectedCategory, StringComparison.Ordinal)) continue;
+            if (!string.IsNullOrWhiteSpace(shopSearch)
+                && !item.CardName.Contains(shopSearch, StringComparison.OrdinalIgnoreCase)
+                && !item.NpcName.Contains(shopSearch, StringComparison.OrdinalIgnoreCase)
+                && !item.PlaceName.Contains(shopSearch, StringComparison.OrdinalIgnoreCase)
+                && !item.CategoryLabel.Contains(shopSearch, StringComparison.OrdinalIgnoreCase)
+                && !item.PackName.Contains(shopSearch, StringComparison.OrdinalIgnoreCase)
+                && !item.Costs.Any(c => c.CurrencyName.Contains(shopSearch, StringComparison.OrdinalIgnoreCase)))
+                continue;
+            filtered.Add(item);
+        }
+
+        long missingDirectMgp = 0;
+        foreach (var item in catalog.ShopCards)
+        {
+            if (item.Kind == ShopAcquisitionKind.DirectExchange && !item.IsOwned)
+            {
+                foreach (var c in item.Costs)
+                    if (c.ItemId == ShopCatalogRules.MgpItemId)
+                        missingDirectMgp += c.CostCount;
+            }
+        }
+        ImGui.TextDisabled($"当前显示 {filtered.Count} 条 | 剩余金碟 MGP 直兑总计需 {missingDirectMgp:N0} MGP（当前持有 {state.GetMgp():N0}）");
+
+        if (!ImGui.BeginTable("ShopTable", 7, ImGuiTableFlags.Borders | ImGuiTableFlags.RowBg | ImGuiTableFlags.ScrollY | ImGuiTableFlags.Resizable))
+            return;
+
+        ImGui.TableSetupScrollFreeze(0, 1);
+        ImGui.TableSetupColumn("卡牌", ImGuiTableColumnFlags.WidthFixed, 175);
+        ImGui.TableSetupColumn("来源", ImGuiTableColumnFlags.WidthFixed, 85);
+        ImGui.TableSetupColumn("价格 / 卡包", ImGuiTableColumnFlags.WidthStretch);
+        ImGui.TableSetupColumn("兑换 NPC", ImGuiTableColumnFlags.WidthFixed, 135);
+        ImGui.TableSetupColumn("区域", ImGuiTableColumnFlags.WidthFixed, 125);
+        ImGui.TableSetupColumn("状态", ImGuiTableColumnFlags.WidthFixed, 95);
+        ImGui.TableSetupColumn("操作", ImGuiTableColumnFlags.WidthFixed, 95);
+        ImGui.TableHeadersRow();
+
+        foreach (var item in filtered)
+        {
+            ImGui.TableNextRow();
+
+            // 1. Card name + star + [包内]
+            ImGui.TableNextColumn();
+            var cardLabel = item.InInventory && !item.IsOwned
+                ? $"{item.CardName} (★{item.Stars}) [包内]"
+                : $"{item.CardName} (★{item.Stars})";
+            if (item.IsOwned)
+                ImGui.TextDisabled(cardLabel);
+            else if (item.InInventory)
+                ImGui.TextColored(new Vector4(0.35f, 0.9f, 0.45f, 1f), cardLabel);
+            else
+                ImGui.TextUnformatted(cardLabel);
+            if (ImGui.IsItemHovered())
+                ImGui.SetTooltip($"卡牌 #{item.CardId} · {item.Stars}★" + (item.InInventory && !item.IsOwned ? "\n已在背包中，点击使用即可登记图鉴" : ""));
+
+            // 2. Category
+            ImGui.TableNextColumn();
+            var catText = item.Kind == ShopAcquisitionKind.CardPack && item.IsPackExclusive
+                ? $"{item.CategoryLabel}(独占)"
+                : item.CategoryLabel;
+            ImGui.TextUnformatted(catText);
+            if (item.Kind == ShopAcquisitionKind.CardPack && ImGui.IsItemHovered())
+                ImGui.SetTooltip(item.IsPackExclusive
+                    ? "该卡仅能通过购买对应 MGP 幻卡包随机开出"
+                    : "除通过 MGP 幻卡包抽取外，该卡也可通过对战/副本等其他途径获取");
+
+            // 3. Cost / Pack
+            ImGui.TableNextColumn();
+            var costText = item.Kind == ShopAcquisitionKind.CardPack
+                ? $"{item.PackName} ({item.Costs[0].CostCount:N0} MGP/包)"
+                : item.Costs.Length == 1
+                    ? $"{item.Costs[0].CostCount:N0} {item.Costs[0].CurrencyName}"
+                    : $"{item.Costs.Length} 种材料（悬停查看）";
+            if (item.IsOwned)
+                ImGui.TextDisabled(costText);
+            else if (item.CanAfford)
+                ImGui.TextColored(new Vector4(0.35f, 0.9f, 0.45f, 1f), costText);
+            else
+                ImGui.TextColored(new Vector4(0.95f, 0.72f, 0.3f, 1f), costText);
+
+            if (ImGui.IsItemHovered())
+            {
+                var lines = item.Costs.Select(c => $"{c.CurrencyName}：{c.OwnedCount:N0} / {c.CostCount:N0}" + (c.CanAfford ? " (足够)" : $" (差 {c.CostCount - c.OwnedCount:N0})"));
+                ImGui.SetTooltip(string.Join("\n", lines));
+            }
+
+            // 4. Vendor NPC
+            ImGui.TableNextColumn();
+            ImGui.TextUnformatted(item.NpcName);
+
+            // 5. Zone
+            ImGui.TableNextColumn();
+            ImGui.TextUnformatted(item.PlaceName);
+
+            // 6. Status
+            ImGui.TableNextColumn();
+            if (item.IsOwned)
+            {
+                ImGui.TextDisabled("已拥有");
+            }
+            else if (item.RequiredAchievementId != 0 && item.IsAchievementUnlocked == null)
+            {
+                ImGui.TextDisabled("成就同步中");
+            }
+            else if (!item.IsUnlocked)
+            {
+                ImGui.TextColored(new Vector4(0.95f, 0.48f, 0.35f, 1f), "前置未解锁");
+                if (ImGui.IsItemHovered())
+                    ImGui.SetTooltip(FormatShopLockTooltip(item));
+            }
+            else if (item.CanAfford)
+            {
+                ImGui.TextColored(new Vector4(0.35f, 0.9f, 0.45f, 1f), item.Kind == ShopAcquisitionKind.CardPack ? "可买卡包" : "可立即兑换");
+            }
+            else
+            {
+                ImGui.TextColored(new Vector4(0.95f, 0.72f, 0.3f, 1f), "货币不足");
+            }
+
+            // 7. Actions: 前往 + 标点
+            ImGui.TableNextColumn();
+            ImGui.PushID(item.Key);
+            var needsManualEntry = item.AccessKind == NpcAccessKind.ManualZone && state.CurrentTerritoryId != item.TerritoryTypeId;
+            var canNavigate = !orchestrator.CampaignRunning && item.HasWorldPosition && item.TerritoryTypeId != 0 && !needsManualEntry;
+            ImGui.BeginDisabled(!canNavigate);
+            if (ImGui.SmallButton("前往"))
+                orchestrator.StartNavigateToShopNpc(item);
+            ImGui.EndDisabled();
+            if (ImGui.IsItemHovered(ImGuiHoveredFlags.AllowWhenDisabled) && !canNavigate)
+            {
+                ImGui.SetTooltip(orchestrator.CampaignRunning
+                    ? "当前正在执行任务，请先急停"
+                    : needsManualEntry
+                        ? $"该兑换 NPC 位于特殊区域（{item.PlaceName}），需手动进入该地图后再点前往"
+                        : "未找到该 NPC 的地图坐标");
+            }
+
+            if (item.HasWorldPosition && item.MapId != 0)
+            {
+                ImGui.SameLine();
+                if (ImGui.SmallButton("标点"))
+                    state.OpenMapFlag(item.TerritoryTypeId, item.MapId, new Vector3(item.WorldX, item.WorldY, item.WorldZ));
+            }
+            ImGui.PopID();
+        }
+
+        ImGui.EndTable();
+    }
+
+    private string FormatShopLockTooltip(ShopCardRecord item)
+    {
+        var parts = new List<string>();
+        if (!item.IsQuestUnlocked && item.RequiredQuestIds.Length > 0)
+        {
+            var missingQuests = item.RequiredQuestIds
+                .Where(q => !state.IsQuestComplete(q))
+                .Select(q => $"#{q} {catalog.GetQuestName(q)}");
+            parts.Add("需完成任务：" + string.Join(" / ", missingQuests));
+        }
+        if (!item.IsUnlockLinkUnlocked && item.RequiredUnlockLinkId != 0)
+            parts.Add($"需解锁对应区域 FATE 等级或进度 (UnlockLink #{item.RequiredUnlockLinkId})");
+        if (item.RequiredAchievementId != 0 && item.IsAchievementUnlocked == false)
+            parts.Add($"需达成成就：{item.RequiredAchievementName} (#{item.RequiredAchievementId})");
+        return parts.Count > 0 ? string.Join("\n", parts) : "前置条件未满足";
     }
 
     private void DrawDependenciesTab()

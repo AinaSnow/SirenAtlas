@@ -25,6 +25,7 @@ public sealed class AtlasCatalog
     private readonly Dictionary<uint, int> itemIdToCardId = [];
     private readonly List<StaticNpc> staticNpcs = [];
     private readonly List<StaticCombatTarget> staticCombats = [];
+    private List<StaticShopCard> staticShopCards = [];
     private readonly Dictionary<uint, string> questNames = [];
     private readonly Dictionary<uint, QuestNodeInfo> questGraph = [];
     private readonly Dictionary<string, string> localizedRuleToCanonical = new(StringComparer.OrdinalIgnoreCase);
@@ -33,6 +34,8 @@ public sealed class AtlasCatalog
     public IReadOnlyList<CardEntry> Cards { get; private set; } = [];
     public IReadOnlyList<NpcRecord> Npcs { get; private set; } = [];
     public IReadOnlyList<CombatTargetRecord> CombatTargets { get; private set; } = [];
+    public IReadOnlyList<ShopCardRecord> ShopCards { get; private set; } = [];
+    public IReadOnlyList<string> ShopCategories { get; private set; } = [];
     public DateTime LastRefreshUtc { get; private set; } = DateTime.MinValue;
     public int OwnedCardCount { get; private set; }
     public int TotalCardCount => staticCards.Count;
@@ -186,6 +189,62 @@ public sealed class AtlasCatalog
                 rewards));
         }
         CombatTargets = combatList;
+
+        // 4. Shop / Exchange & MGP Pack cards
+        var currencyCounts = new Dictionary<uint, int>();
+        int GetCachedCurrency(uint itemId)
+        {
+            if (currencyCounts.TryGetValue(itemId, out var c)) return c;
+            c = state.GetItemCount(itemId);
+            currencyCounts[itemId] = c;
+            return c;
+        }
+
+        var shopList = new List<ShopCardRecord>(staticShopCards.Count);
+        foreach (var sc in staticShopCards)
+        {
+            if (!cardMap.TryGetValue(sc.CardId, out var ce)) continue;
+            var costs = sc.Costs
+                .Select(c => new ShopCostItem(c.ItemId, c.CurrencyName, c.CostCount, GetCachedCurrency(c.ItemId)))
+                .ToArray();
+            var questUnlocked = sc.RequiredQuestIds.Length == 0 || sc.RequiredQuestIds.All(state.IsQuestComplete);
+            var linkUnlocked = sc.RequiredUnlockLinkId == 0 || state.IsUnlockLinkUnlocked(sc.RequiredUnlockLinkId);
+            var achUnlocked = sc.RequiredAchievementId == 0 ? (bool?)true : state.TryIsAchievementComplete(sc.RequiredAchievementId);
+
+            shopList.Add(new ShopCardRecord(
+                sc.Key,
+                ce.CardId,
+                ce.ItemId,
+                ce.Name,
+                ce.Stars,
+                ce.IsOwned,
+                ce.InInventory,
+                sc.Kind,
+                sc.CategoryLabel,
+                sc.ShopId,
+                sc.PackName,
+                sc.IsPackExclusive,
+                costs,
+                sc.ENpcDataId,
+                sc.NpcName,
+                sc.TerritoryTypeId,
+                sc.MapId,
+                sc.PlaceName,
+                sc.WorldX,
+                sc.WorldY,
+                sc.WorldZ,
+                sc.HasWorldPosition,
+                sc.AccessKind,
+                sc.RouteId,
+                sc.RequiredQuestIds,
+                sc.RequiredUnlockLinkId,
+                sc.RequiredAchievementId,
+                sc.RequiredAchievementName,
+                questUnlocked,
+                linkUnlocked,
+                achUnlocked));
+        }
+        ShopCards = shopList;
         LastRefreshUtc = DateTime.UtcNow;
     }
 
@@ -464,7 +523,31 @@ public sealed class AtlasCatalog
 
             // Combat drop sources (join JSON supplement with Lumina ContentFinderCondition / TerritoryType / Fate)
             BuildCombatTargets(territorySheet);
-            log.Info($"SirenAtlas catalog built: {staticCards.Count} cards, {staticNpcs.Count} drop NPCs, {staticCombats.Count} combat targets.");
+
+            // Shop / Exchange & MGP Pack cards (Lumina SpecialShop + FateShop + Gold Saucer MGP packs)
+            var validCardIds = staticCards.Keys.ToHashSet();
+            var duelCardIds = staticNpcs.SelectMany(n => n.RewardCardIds).ToHashSet();
+            var combatCardIds = staticCombats.SelectMany(c => c.RewardCardIds).ToHashSet();
+            staticShopCards = ShopCatalogBuilder.Build(
+                data,
+                itemIdToCardId,
+                validCardIds,
+                duelCardIds,
+                combatCardIds,
+                ClassifyAccess,
+                tid => ResolveTerritoryPlaceName(territorySheet, tid));
+
+            var categoryOrder = new[]
+            {
+                "金碟 MGP", "MGP 卡包", "双色宝石", "友好部族", "宇宙探索",
+                "同盟徽章", "博兹雅", "重建苍天街", "无人岛", "PvP 狼印", "新月岛", "极神图腾", "其他兑换",
+            };
+            var presentCats = staticShopCards.Select(s => s.CategoryLabel).ToHashSet(StringComparer.Ordinal);
+            ShopCategories = categoryOrder.Where(presentCats.Contains)
+                .Concat(presentCats.Where(c => !categoryOrder.Contains(c, StringComparer.Ordinal)).OrderBy(c => c, StringComparer.Ordinal))
+                .ToArray();
+
+            log.Info($"SirenAtlas catalog built: {staticCards.Count} cards, {staticNpcs.Count} drop NPCs, {staticCombats.Count} combat targets, {staticShopCards.Count} shop entries.");
         }
         catch (Exception ex)
         {

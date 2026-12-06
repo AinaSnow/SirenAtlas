@@ -287,4 +287,57 @@ var tribeRes = QuestUnlockResolver.Resolve(
 Check("QuestUnlockResolver points Allied Society blocker to current Rank-6 quest (#67862) rather than final Rank-7 (#67863)",
     tribeRes.NextQuestId == 67862 && tribeRes.BlockReason.Contains("R6"));
 
+// 11. Shop / Exchange & MGP Pack catalog rules
+Check("ShopCatalogRules excludes festival shops and Itinerant Moogle shops",
+    ShopCatalogRules.ShouldExcludeEventShop(161, [1010479])
+    && ShopCatalogRules.ShouldExcludeEventShop(0, [1009433, 1009434, 1009435])
+    && !ShopCatalogRules.ShouldExcludeEventShop(0, [1010479]));
+Check("ShopCatalogRules classifies currencies into expected categories",
+    ShopCatalogRules.ClassifyCategory(ShopAcquisitionKind.DirectExchange, 29) == "金碟 MGP"
+    && ShopCatalogRules.ClassifyCategory(ShopAcquisitionKind.DirectExchange, 26807) == "双色宝石"
+    && ShopCatalogRules.ClassifyCategory(ShopAcquisitionKind.DirectExchange, 45690) == "宇宙探索"
+    && ShopCatalogRules.ClassifyCategory(ShopAcquisitionKind.DirectExchange, 48084) == "友好部族"
+    && ShopCatalogRules.ClassifyCategory(ShopAcquisitionKind.CardPack, 29) == "MGP 卡包");
+Check("ShopCatalogRules prefers Gold Saucer direct vendor over Battlehall and missing-location duplicates",
+    ShopCatalogRules.RankCandidateNpc(true, 144, NpcAccessKind.Direct) > ShopCatalogRules.RankCandidateNpc(true, 579, NpcAccessKind.Battlehall)
+    && ShopCatalogRules.RankCandidateNpc(true, 156, NpcAccessKind.Direct) > ShopCatalogRules.RankCandidateNpc(false, 0, NpcAccessKind.MissingLocation));
+
+ShopCardRecord MakeShop(int id, bool owned, ShopAcquisitionKind kind, bool packExcl, uint cost, int have, bool unlocked = true) => new(
+    Key: $"{kind}:{id}", CardId: id, CardItemId: (uint)id, CardName: $"Card{id}", Stars: 3, IsOwned: owned, InInventory: false,
+    Kind: kind, CategoryLabel: kind == ShopAcquisitionKind.CardPack ? "MGP 卡包" : "金碟 MGP", ShopId: 1769545,
+    PackName: kind == ShopAcquisitionKind.CardPack ? "梦幻卡包" : "", IsPackExclusive: packExcl,
+    Costs: [new ShopCostItem(29, "MGP", cost, have)], ENpcDataId: 1010479, NpcName: "Trader",
+    TerritoryTypeId: 144, MapId: 196, PlaceName: "Gold Saucer", WorldX: 0, WorldY: 0, WorldZ: 0, HasWorldPosition: true,
+    AccessKind: NpcAccessKind.Direct, RouteId: null, RequiredQuestIds: [], RequiredUnlockLinkId: 0,
+    RequiredAchievementId: 0, RequiredAchievementName: "", IsQuestUnlocked: unlocked, IsUnlockLinkUnlocked: true, IsAchievementUnlocked: true);
+
+var directReady = MakeShop(74, owned: false, ShopAcquisitionKind.DirectExchange, false, 1000000, 1200000, unlocked: true);
+var directPoor = MakeShop(63, owned: false, ShopAcquisitionKind.DirectExchange, false, 400000, 100000, unlocked: true);
+var directLocked = MakeShop(432, owned: false, ShopAcquisitionKind.DirectExchange, false, 300, 500, unlocked: false);
+var directOwned = MakeShop(13, owned: true, ShopAcquisitionKind.DirectExchange, false, 600, 1000, unlocked: true);
+var packExcl = MakeShop(280, owned: false, ShopAcquisitionKind.CardPack, true, 3240, 10000);
+var packDup = MakeShop(261, owned: false, ShopAcquisitionKind.CardPack, false, 3240, 10000);
+
+Check("Default shop filter shows missing direct + pack-exclusive and hides non-exclusive pack duplicates & owned",
+    ShopCatalogRules.MatchesShopFilter(directReady, 0)
+    && ShopCatalogRules.MatchesShopFilter(directPoor, 0)
+    && ShopCatalogRules.MatchesShopFilter(packExcl, 0)
+    && !ShopCatalogRules.MatchesShopFilter(packDup, 0)
+    && !ShopCatalogRules.MatchesShopFilter(directOwned, 0));
+Check("Affordable shop filter requires unlocked AND enough currency",
+    ShopCatalogRules.MatchesShopFilter(directReady, 1)
+    && ShopCatalogRules.MatchesShopFilter(packExcl, 1)
+    && !ShopCatalogRules.MatchesShopFilter(directPoor, 1)
+    && !ShopCatalogRules.MatchesShopFilter(directLocked, 1));
+Check("MGP pack filter includes non-exclusive pack cards so players can see alternative pack sources",
+    ShopCatalogRules.MatchesShopFilter(packExcl, 3)
+    && ShopCatalogRules.MatchesShopFilter(packDup, 3)
+    && !ShopCatalogRules.MatchesShopFilter(directReady, 3));
+Check("Locked shop filter captures quest/achievement-gated missing cards",
+    ShopCatalogRules.MatchesShopFilter(directLocked, 4)
+    && !ShopCatalogRules.MatchesShopFilter(directReady, 4));
+Check("ShopCatalogRules covers all 6 MGP Triad Packs with unique card IDs per pack",
+    ShopCatalogRules.MgpTriadPacks.Length == 6
+    && ShopCatalogRules.MgpTriadPacks.All(p => p.CardIds.Length > 0 && p.CardIds.Length == p.CardIds.Distinct().Count()));
+
 Console.WriteLine($"{passed} offline checks passed.");

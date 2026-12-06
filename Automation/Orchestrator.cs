@@ -204,6 +204,61 @@ public sealed class Orchestrator : IDisposable
         BeginTarget(new ScheduledTarget(track, target.Key, target.DisplayName, target.TerritoryTypeId, Combat: target, Reason: "单目标手动启动"));
     }
 
+    public void StartNavigateToShopNpc(ShopCardRecord shop)
+    {
+        if (!state.IsPlayerAvailable) { logger.Warn("Ctrl", "未登录角色，无法启动。"); return; }
+        if (!shop.HasWorldPosition || shop.TerritoryTypeId == 0)
+        {
+            StatusMessage = $"未找到兑换 NPC {shop.NpcName} 的地图坐标";
+            logger.Warn("Nav", StatusMessage);
+            return;
+        }
+        if (shop.AccessKind == NpcAccessKind.ManualZone && state.CurrentTerritoryId != shop.TerritoryTypeId)
+        {
+            StatusMessage = $"请先手动进入 {shop.PlaceName}，再点击前往 {shop.NpcName}";
+            logger.Info("Nav", StatusMessage);
+            return;
+        }
+
+        var vendorNpc = new NpcRecord(
+            TriadRowId: 0,
+            ENpcDataId: shop.ENpcDataId,
+            Name: shop.NpcName,
+            TerritoryTypeId: shop.TerritoryTypeId,
+            MapId: shop.MapId,
+            PlaceName: shop.PlaceName,
+            WorldX: shop.WorldX,
+            WorldY: shop.WorldY,
+            WorldZ: shop.WorldZ,
+            HasWorldPosition: shop.HasWorldPosition,
+            StartTimeRaw: 0,
+            EndTimeRaw: 0,
+            UsesRegionalRules: false,
+            FixedRules: [],
+            DeckCardIds: [],
+            RequiredQuestIds: [],
+            RequireAllQuests: false,
+            Fee: 0,
+            Rewards: [],
+            AccessKind: shop.AccessKind,
+            RouteId: shop.RouteId,
+            IsUnlocked: true,
+            IsQuestionableUnlockable: false,
+            NextUnlockQuestId: 0,
+            BeatenOnce: false);
+
+        CampaignRunning = true;
+        SingleTargetOnly = true;
+        UnlockAllOnly = false;
+        BeginTarget(new ScheduledTarget(
+            CollectionTrack.NpcShop,
+            shop.Key,
+            $"{shop.NpcName} ({shop.CardName})",
+            shop.TerritoryTypeId,
+            Npc: vendorNpc,
+            Reason: "前往兑换 NPC"));
+    }
+
     public void Stop(string reason = "用户停止")
     {
         CancelDeckTask();
@@ -374,24 +429,27 @@ public sealed class Orchestrator : IDisposable
 
         logger.Info("Target", $"选中目标：{target.DisplayName} [{target.TargetKey}] Territory={target.TerritoryTypeId} (当前 Territory={state.CurrentTerritoryId}) | {target.Reason}");
 
-        if (target.Track == CollectionTrack.NpcDuel && target.Npc is { } npc)
+        if (target.Track is CollectionTrack.NpcDuel or CollectionTrack.NpcShop && target.Npc is { } npc)
         {
-            if (state.GetMgp() < Math.Max(config.MinMgpThreshold, npc.Fee))
+            if (target.Track == CollectionTrack.NpcDuel)
             {
-                Stop($"MGP 低于保护阈值 ({state.GetMgp()})，已暂停");
-                return;
-            }
+                if (state.GetMgp() < Math.Max(config.MinMgpThreshold, npc.Fee))
+                {
+                    Stop($"MGP 低于保护阈值 ({state.GetMgp()})，已暂停");
+                    return;
+                }
 
-            if (target.NeedsQuestUnlock && npc.NextUnlockQuestId != 0)
-            {
-                EnterPhase(OrchestratorPhase.UnlockingQuest, $"准备通过 Questionable 解锁任务 #{npc.NextUnlockQuestId}");
-                return;
-            }
+                if (target.NeedsQuestUnlock && npc.NextUnlockQuestId != 0)
+                {
+                    EnterPhase(OrchestratorPhase.UnlockingQuest, $"准备通过 Questionable 解锁任务 #{npc.NextUnlockQuestId}");
+                    return;
+                }
 
-            if (npc.AccessKind == NpcAccessKind.Battlehall && state.CurrentTerritoryId != npc.TerritoryTypeId)
-            {
-                EnterPhase(OrchestratorPhase.QueuingBattlehall, "准备进入幻卡对局室");
-                return;
+                if (npc.AccessKind == NpcAccessKind.Battlehall && state.CurrentTerritoryId != npc.TerritoryTypeId)
+                {
+                    EnterPhase(OrchestratorPhase.QueuingBattlehall, "准备进入幻卡对局室");
+                    return;
+                }
             }
 
             if (IsInTargetTerritory(state.CurrentTerritoryId, npc))
@@ -1120,8 +1178,9 @@ public sealed class Orchestrator : IDisposable
         var dist = Vector3.Distance(state.PlayerPosition, dest);
         var deltaY = state.PlayerPosition.Y - dest.Y;
 
-        // Once close enough and on the ground (not midair/diving), stop & prepare deck immediately.
-        if (liveObj != null && !state.IsInFlight && !state.IsDiving && dist <= 3.8f && MathF.Abs(deltaY) <= 2.5f)
+        // Once close enough and on the ground (not midair/diving), stop & prepare deck (or finish shop navigation).
+        var arrivalDist = CurrentTarget.Track == CollectionTrack.NpcShop ? 4.5f : 3.8f;
+        if (liveObj != null && !state.IsInFlight && !state.IsDiving && dist <= arrivalDist && MathF.Abs(deltaY) <= 2.5f)
         {
             ipc.Vnavmesh.StopPath();
             if (state.IsMounted)
@@ -1131,6 +1190,11 @@ public sealed class Orchestrator : IDisposable
                 return;
             }
             logger.Info("Nav", $"已到达 {npc.Name} 面前 (dist={dist:F1}m)");
+            if (CurrentTarget.Track == CollectionTrack.NpcShop)
+            {
+                Stop($"已到达兑换 NPC {npc.Name} 面前，可直接对话兑换");
+                return;
+            }
             EnterPhase(OrchestratorPhase.PreparingDeck, $"已贴近 {npc.Name}，准备最优卡组");
             return;
         }

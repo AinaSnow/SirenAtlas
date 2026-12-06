@@ -8,6 +8,7 @@ public enum CollectionTrack
     NpcDuel,
     CombatDuty,
     CombatFate,
+    NpcShop,
 }
 
 public enum CampaignMode
@@ -242,6 +243,59 @@ public sealed class RouteStepDef
             if (id != 0 && id != ObjectDataId)
                 yield return id;
     }
+}
+
+public enum ShopAcquisitionKind
+{
+    DirectExchange,
+    CardPack,
+}
+
+public sealed record ShopCostItem(
+    uint ItemId,
+    string CurrencyName,
+    uint CostCount,
+    int OwnedCount)
+{
+    public bool CanAfford => OwnedCount >= CostCount;
+}
+
+public sealed record ShopCardRecord(
+    string Key,
+    int CardId,
+    uint CardItemId,
+    string CardName,
+    byte Stars,
+    bool IsOwned,
+    bool InInventory,
+    ShopAcquisitionKind Kind,
+    string CategoryLabel,
+    uint ShopId,
+    string PackName,
+    bool IsPackExclusive,
+    ShopCostItem[] Costs,
+    uint ENpcDataId,
+    string NpcName,
+    uint TerritoryTypeId,
+    uint MapId,
+    string PlaceName,
+    float WorldX,
+    float WorldY,
+    float WorldZ,
+    bool HasWorldPosition,
+    NpcAccessKind AccessKind,
+    string? RouteId,
+    uint[] RequiredQuestIds,
+    uint RequiredUnlockLinkId,
+    uint RequiredAchievementId,
+    string RequiredAchievementName,
+    bool IsQuestUnlocked,
+    bool IsUnlockLinkUnlocked,
+    bool? IsAchievementUnlocked)
+{
+    public bool IsUnlocked => IsQuestUnlocked && IsUnlockLinkUnlocked && (IsAchievementUnlocked ?? true);
+    public bool CanAfford => Costs.Length > 0 && Costs.All(c => c.CanAfford);
+    public string CostSummary => string.Join(" + ", Costs.Select(c => $"{c.CostCount:N0} {c.CurrencyName}"));
 }
 
 public sealed record ScheduledTarget(

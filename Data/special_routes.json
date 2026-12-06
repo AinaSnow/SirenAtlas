@@ -10,7 +10,11 @@
     { "territoryTypeId": 920, "label": "南方博兹雅战线" },
     { "territoryTypeId": 975, "label": "扎杜诺尔高原" },
     { "territoryTypeId": 1055, "label": "无人岛" },
-    { "territoryTypeId": 1252, "label": "新月岛 南征" }
+    { "territoryTypeId": 1237, "label": "宇宙探索 焦がれの入江" },
+    { "territoryTypeId": 1252, "label": "新月岛 南征" },
+    { "territoryTypeId": 1291, "label": "宇宙探索 惑星パエンナ" },
+    { "territoryTypeId": 1310, "label": "宇宙探索 惑星オイジュス" },
+    { "territoryTypeId": 1346, "label": "新月岛 北部" }
   ],
   "multiAreaRoutes": [
     {

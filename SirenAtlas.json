@@ -2,11 +2,11 @@
   "Author": "AinaSnow",
   "Name": "Siren Atlas · 幻卡全图鉴编排器",
   "InternalName": "SirenAtlas",
-  "AssemblyVersion": "0.1.13.0",
+  "AssemblyVersion": "0.1.14.0",
   "DalamudApiLevel": 15,
   "ApplicableVersion": "any",
   "LoadRequiredState": 0,
-  "Punchline": "联动多插件自动收集全部 NPC 对战与副本/FATE 掉落幻卡。",
+  "Punchline": "联动多插件收集全部 NPC 对战、商店兑换与副本/FATE 掉落幻卡。",
   "Description": "汇总游戏内全部幻卡 NPC 与战斗掉落来源，联动 vnavmesh、Lifestream、Questionable、SirenTriad（及 TTC Siren 配牌引擎）、AutoDuty、RotationSolverReborn、BossMod 与对话防冲突组件，提供收集进度雷达与双轨自动巡航。使用 /satlas 打开主界面，/satlas stop 急停。",
   "Tags": ["TripleTriad", "Siren", "幻卡", "Collector"]
 }

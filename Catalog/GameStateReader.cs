@@ -125,6 +125,43 @@ public sealed unsafe class GameStateReader(IDataManager data, IGameGui gui, ICli
         }
     }
 
+    public bool IsUnlockLinkUnlocked(uint unlockLinkId)
+    {
+        if (unlockLinkId == 0) return true;
+        if (!IsPlayerAvailable) return false;
+        try
+        {
+            var uiState = UIState.Instance();
+            return uiState != null && uiState->IsUnlockLinkUnlocked(unlockLinkId);
+        }
+        catch
+        {
+            return false;
+        }
+    }
+
+    public bool? TryIsAchievementComplete(uint achievementId)
+    {
+        if (achievementId == 0) return true;
+        if (!IsPlayerAvailable) return null;
+        try
+        {
+            var ach = FFXIVClientStructs.FFXIV.Client.Game.UI.Achievement.Instance();
+            if (ach == null) return null;
+            if (!ach->IsLoaded())
+            {
+                if (ach->State == FFXIVClientStructs.FFXIV.Client.Game.UI.Achievement.AchievementState.Invalid)
+                    ach->RequestCompletedAchievements();
+                return null;
+            }
+            return ach->IsComplete((int)achievementId);
+        }
+        catch
+        {
+            return null;
+        }
+    }
+
     public HashSet<uint> ReadInventoryItemIds()
     {
         var result = new HashSet<uint>();
@@ -166,17 +203,33 @@ public sealed unsafe class GameStateReader(IDataManager data, IGameGui gui, ICli
         }
     }
 
-    public int GetMgp()
+    public int GetItemCount(uint itemId)
     {
-        if (!IsPlayerAvailable) return 0;
+        if (itemId == 0 || !IsPlayerAvailable) return 0;
         try
         {
             var inv = InventoryManager.Instance();
-            return inv == null ? 0 : inv->GetInventoryItemCount(29); // Item 29 = MGP
+            return inv == null ? 0 : inv->GetInventoryItemCount(itemId);
         }
         catch
         {
             return 0;
+        }
+    }
+
+    public int GetMgp() => GetItemCount(29); // Item 29 = MGP
+
+    public bool OpenMapFlag(uint territoryId, uint mapId, Vector3 worldPos)
+    {
+        if (territoryId == 0 || mapId == 0) return false;
+        try
+        {
+            return gui.OpenMapWithMapLink(territoryId, mapId, worldPos);
+        }
+        catch (Exception ex)
+        {
+            log.Verbose(ex, "OpenMapFlag failed for T{Territory} M{Map}", territoryId, mapId);
+            return false;
         }
     }
 
