@@ -531,9 +531,11 @@ public sealed class AutoDutyIpc(IDalamudPluginInterface pi, IPluginLog log)
         var isV2 = !string.IsNullOrEmpty(GetConfig("Meta.DutyModeEnum"));
         var modeKey = isV2 ? "Meta.DutyModeEnum" : "DutyModeEnum";
         var unsyncKey = isV2 ? "Meta.Unsynced" : "Unsynced";
+        var autoExitKey = isV2 ? "DutyConfig.AutoExitDuty" : "AutoExitDuty";
 
         var okMode = SetConfig(modeKey, dutyModeEnum);
         var okUnsync = SetConfig(unsyncKey, unsyncText);
+        SetConfig(autoExitKey, "True");
         var readMode = GetConfig(modeKey) ?? dutyModeEnum;
         var readUnsync = GetConfig(unsyncKey) ?? unsyncText;
         return (okMode && okUnsync, $"{modeKey}={readMode}, {unsyncKey}={readUnsync}");

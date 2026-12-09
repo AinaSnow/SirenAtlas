@@ -120,6 +120,10 @@ public sealed class Orchestrator : IDisposable
     // Combat state
     private uint activeFateId;
     private bool dutyRunIssued;
+    private bool dutyObservedActive;
+    private bool dutyObservedInDuty;
+    private int dutyLoopsCompleted;
+    private DateTime dutyRunIssuedUtc = DateTime.MinValue;
 
     public Orchestrator(
         Configuration config,
@@ -268,7 +272,7 @@ public sealed class Orchestrator : IDisposable
         CurrentTarget = null;
         ResetTravelAndRouteState();
         duelObservedActive = false;
-        dutyRunIssued = false;
+        ResetDutyRunState();
         activeFateId = 0;
         ipc.EmergencyStopAll();
         EnterPhase(OrchestratorPhase.Idle, reason);
@@ -423,7 +427,7 @@ public sealed class Orchestrator : IDisposable
         lastInteractProgressUtc = DateTime.UtcNow;
         interactAttemptsWithoutUi = 0;
         unlockQuestDispatched = false;
-        dutyRunIssued = false;
+        ResetDutyRunState();
         activeFateId = 0;
         ResetTravelAndRouteState();
 
@@ -2107,21 +2111,53 @@ public sealed class Orchestrator : IDisposable
         Throttle(700);
     }
 
+    private void ResetDutyRunState()
+    {
+        dutyRunIssued = false;
+        dutyObservedActive = false;
+        dutyObservedInDuty = false;
+        dutyLoopsCompleted = 0;
+        dutyRunIssuedUtc = DateTime.MinValue;
+    }
+
     private void TickRunningDuty()
     {
         if (CurrentTarget?.Combat is not { } duty) { AdvanceOrFinish(); return; }
 
         RefreshCatalogNow();
         var latest = catalog.FindCombatTarget(duty.Key) ?? duty;
-        if (latest.Rewards.All(r => r.IsOwned || r.InInventory))
+        var allCardsObtained = latest.Rewards.All(r => r.IsOwned || r.InInventory);
+        var maxLoops = Math.Clamp(config.MaxDutyLoopsPerTarget, 1, 99);
+
+        if (dutyRunIssued)
         {
-            logger.Info("Duty", $"副本 {duty.DisplayName} 目标幻卡已全部掉落，停止 AutoDuty 循环！");
-            ipc.AutoDuty.Stop();
+            if (state.IsBoundByDuty)
+            {
+                dutyObservedActive = true;
+                dutyObservedInDuty = true;
+            }
+            else if (!ipc.AutoDuty.IsStopped() || ipc.AutoDuty.IsLooping())
+            {
+                dutyObservedActive = true;
+            }
+        }
+
+        if (allCardsObtained)
+        {
             if (!state.IsBoundByDuty)
+            {
+                if (!ipc.AutoDuty.IsStopped() || ipc.AutoDuty.IsLooping())
+                    ipc.AutoDuty.Stop();
+                logger.Info("Duty", $"副本 {duty.DisplayName} 目标幻卡已全部掉落（共 {Math.Max(dutyLoopsCompleted, dutyObservedInDuty ? 1 : 0)} 局），已停止刷本并登记幻卡！");
                 EnterPhase(OrchestratorPhase.RegisteringCards, "出本完成，登记新掉落幻卡");
+            }
             else
-                StatusMessage = "目标幻卡已到手，等待当前副本退出…";
-            Throttle(1500);
+            {
+                // Do NOT call AutoDuty.Stop() while still inside the duty: StopAndResetAll cancels AutoExitDuty.
+                // Because we launch AutoDuty with loops=1 and AutoExitDuty=True, it exits cleanly on its own and never re-queues.
+                StatusMessage = "目标幻卡已掉落！等待 AutoDuty 自动退出当前副本后登记…";
+            }
+            Throttle(1200);
             return;
         }
 
@@ -2139,25 +2175,56 @@ public sealed class Orchestrator : IDisposable
             if (!cfgOk)
                 logger.Warn("Duty", $"AutoDuty 模式配置写入异常（{cfgDetail}），仍尝试启动 {duty.DisplayName}");
 
-            if (!ipc.AutoDuty.Run(duty.TerritoryTypeId, Math.Clamp(config.MaxDutyLoopsPerTarget, 1, 99), false))
+            // Always dispatch 1 loop at a time so AutoDuty exits cleanly after the final boss
+            // and SirenAtlas decides immediately on exit whether to stop or queue the next run.
+            if (!ipc.AutoDuty.Run(duty.TerritoryTypeId, loops: 1, bareMode: false))
             {
                 FuseAndAdvance(duty.Key, "AutoDuty.Run 启动失败");
                 return;
             }
             dutyRunIssued = true;
-            logger.Info("Duty", $"已启动 AutoDuty 刷本：{duty.DisplayName} (Terr={duty.TerritoryTypeId}, 策略={plan.DisplayLabel}, {cfgDetail}, 上限={config.MaxDutyLoopsPerTarget})");
-            Throttle(3000);
+            dutyObservedActive = false;
+            dutyObservedInDuty = false;
+            dutyRunIssuedUtc = DateTime.UtcNow;
+            logger.Info("Duty", $"已启动 AutoDuty 刷本第 {dutyLoopsCompleted + 1}/{maxLoops} 局：{duty.DisplayName} (Terr={duty.TerritoryTypeId}, 策略={plan.DisplayLabel}, {cfgDetail})");
+            Throttle(2000);
+            return;
+        }
+
+        // Wait briefly after dispatching AutoDuty.Run before treating IsStopped as finished.
+        if (!dutyObservedActive && (DateTime.UtcNow - dutyRunIssuedUtc) < TimeSpan.FromSeconds(6))
+        {
+            StatusMessage = $"正在启动 AutoDuty 进入 {duty.DisplayName}（第 {dutyLoopsCompleted + 1}/{maxLoops} 局）…";
+            Throttle(800);
             return;
         }
 
         if (ipc.AutoDuty.IsStopped() && !ipc.AutoDuty.IsLooping() && !state.IsBoundByDuty)
         {
-            FuseAndAdvance(duty.Key, "AutoDuty 循环结束但未全部掉卡");
+            if (!dutyObservedInDuty)
+            {
+                FuseAndAdvance(duty.Key, "AutoDuty 未能进入副本（请检查装等、亲信等级或模式设置）");
+                return;
+            }
+
+            dutyLoopsCompleted++;
+            if (dutyLoopsCompleted >= maxLoops)
+            {
+                FuseAndAdvance(duty.Key, $"已刷满上限 {dutyLoopsCompleted} 局仍未掉齐目标幻卡");
+                return;
+            }
+
+            // Card has not dropped yet: immediately schedule next single run.
+            dutyRunIssued = false;
+            dutyObservedActive = false;
+            dutyObservedInDuty = false;
+            StatusMessage = $"第 {dutyLoopsCompleted}/{maxLoops} 局未掉齐，准备自动进入下一局 {duty.DisplayName}…";
+            Throttle(1500);
             return;
         }
 
-        StatusMessage = $"AutoDuty 正在刷取 {duty.DisplayName}（缺 {latest.MissingCardCount} 张卡）…";
-        Throttle(2000);
+        StatusMessage = $"AutoDuty 正在刷取 {duty.DisplayName}（第 {dutyLoopsCompleted + 1}/{maxLoops} 局，缺 {latest.MissingCardCount} 张卡）…";
+        Throttle(1500);
     }
 
     private void TickWatchingFate()
