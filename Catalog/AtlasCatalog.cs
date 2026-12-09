@@ -66,6 +66,24 @@ public sealed class AtlasCatalog
 
     public CardEntry? FindUnregisteredInventoryCard() => Cards.FirstOrDefault(c => !c.IsOwned && c.InInventory && c.ItemId != 0);
 
+    public (int CardId, uint ItemId, string Name)? FindLiveUnregisteredInventoryCard(IReadOnlySet<uint> inventoryItems)
+    {
+        foreach (var itemId in inventoryItems)
+        {
+            if (!itemIdToCardId.TryGetValue(itemId, out var cardId))
+                continue;
+            if (state.IsCardOwned(cardId))
+                continue;
+            var name = staticCards.TryGetValue(cardId, out var sc) ? sc.Name : $"卡牌 #{cardId}";
+            return (cardId, itemId, name);
+        }
+        return null;
+    }
+
+    public string GetPackLocalizedName(uint packItemId, string fallback) =>
+        staticShopCards.FirstOrDefault(s => s.Kind == ShopAcquisitionKind.CardPack && s.PackItemId == packItemId)?.PackName
+        is { Length: > 0 } name ? name : fallback;
+
     public NpcRecord? FindNpc(uint triadRowId) => Npcs.FirstOrDefault(n => n.TriadRowId == triadRowId);
 
     public CombatTargetRecord? FindCombatTarget(string key) => CombatTargets.FirstOrDefault(c => c.Key == key);

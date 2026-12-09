@@ -21,6 +21,7 @@ public sealed class Plugin : IDalamudPlugin
     private readonly GameStateReader state;
     private readonly IpcBridge ipc;
     private readonly Orchestrator orchestrator;
+    private readonly PackOpenerController packOpener;
     private readonly MainWindow mainWindow;
     private readonly PackTooltipHook packTooltip;
     private bool hooksRegistered;
@@ -57,12 +58,13 @@ public sealed class Plugin : IDalamudPlugin
             ipc = new IpcBridge(pi, commands, log);
             var addons = new AddonHelper(gui, objects, logger);
             orchestrator = new Orchestrator(config, catalog, state, aetherytes, ipc, addons, fateTable, commands, logger);
+            packOpener = new PackOpenerController(config, catalog, state, orchestrator, logger);
             packTooltip = new PackTooltipHook(addonLifecycle, gui, data, config, catalog, state, logger);
-            mainWindow = new MainWindow(pi, config, catalog, state, ipc, orchestrator, logger);
+            mainWindow = new MainWindow(pi, config, catalog, state, ipc, orchestrator, packOpener, logger);
 
             commands.AddHandler(CommandName, new CommandInfo(OnCommand)
             {
-                HelpMessage = "打开 Siren Atlas 幻卡编排器；/satlas start 启动巡航；/satlas unlock 一键解锁前置；/satlas stop 急停。",
+                HelpMessage = "打开 Siren Atlas 幻卡编排器；/satlas start 启动巡航；/satlas unlock 一键解锁前置；/satlas openpacks 自动开卡包；/satlas stop 急停。",
             });
 
             pi.UiBuilder.Draw += mainWindow.Draw;
@@ -88,15 +90,23 @@ public sealed class Plugin : IDalamudPlugin
         switch (arg)
         {
             case "stop":
+                packOpener.Stop("命令 /satlas stop 急停");
                 orchestrator.Stop("命令 /satlas stop 急停");
                 break;
             case "start":
+                packOpener.Stop("启动主巡航");
                 mainWindow.Visible = true;
                 orchestrator.StartCampaign();
                 break;
             case "unlock":
+                packOpener.Stop("启动一键解锁");
                 mainWindow.Visible = true;
                 orchestrator.StartUnlockAllQuests();
+                break;
+            case "openpacks":
+            case "packs":
+                mainWindow.Visible = true;
+                packOpener.Start();
                 break;
             default:
                 mainWindow.Visible = !mainWindow.Visible;
@@ -120,8 +130,9 @@ public sealed class Plugin : IDalamudPlugin
         nextTickUtc = now.AddMilliseconds(100);
 
         orchestrator.Tick();
+        packOpener.Tick();
 
-        if (mainWindow.Visible && !orchestrator.CampaignRunning && now >= nextPassiveRefreshUtc)
+        if (mainWindow.Visible && !orchestrator.CampaignRunning && !packOpener.Running && now >= nextPassiveRefreshUtc)
         {
             nextPassiveRefreshUtc = now.AddSeconds(5);
             if (state.IsPlayerAvailable)
@@ -140,6 +151,7 @@ public sealed class Plugin : IDalamudPlugin
             pi.UiBuilder.OpenConfigUi -= Show;
             commands.RemoveHandler(CommandName);
         }
+        packOpener?.Stop("插件卸载");
         packTooltip?.Dispose();
         orchestrator?.Dispose();
         ipc?.Dispose();

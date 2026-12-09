@@ -43,6 +43,12 @@ public sealed unsafe class GameStateReader(IDataManager data, IGameGui gui, ICli
     public bool IsMountTransitioning => condition[ConditionFlag.MountOrOrnamentTransition];
     public bool IsBoundByDuty => condition[ConditionFlag.BoundByDuty] || condition[ConditionFlag.BoundByDuty56] || condition[ConditionFlag.BoundByDuty95];
     public bool IsPlayingTripleTriad => condition[ConditionFlag.PlayingMiniGame];
+    public bool IsOccupiedByNpcOrEvent =>
+        condition[ConditionFlag.OccupiedInEvent]
+        || condition[ConditionFlag.OccupiedInQuestEvent]
+        || condition[ConditionFlag.Occupied30]
+        || condition[ConditionFlag.Occupied33]
+        || condition[ConditionFlag.Occupied39];
 
     public bool CanMountInCurrentTerritory()
     {

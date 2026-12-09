@@ -401,4 +401,44 @@ Check("PackTooltipFormatter formats completed pack cleanly",
     completeSummary.MissingCount == 0
     && PackTooltipFormatter.BuildHeaderText(completeSummary) == "【SirenAtlas】该卡包已全齐 (1/1)");
 
+// 13. Auto Pack Opener policy checks
+var onlyAltSummary = PackTooltipFormatter.Summarize([packStatuses[0], packStatuses[3]]); // 1 missing, 0 exclusive
+var bagPacks = new BagPackCandidate[]
+{
+    new(10128, "青铜幻卡包", 5, completeSummary),
+    new(10129, "白银幻卡包", 3, onlyAltSummary),
+    new(10130, "黄金幻卡包", 10, packSummary),
+};
+var regFirst = PackOpenerPolicy.Evaluate((9999u, "ジタン"), bagPacks, 0, PackOpenStopMode.StopWhenPackComplete, autoRegisterNewCards: true, freeBagSlots: 0, consecutiveStalls: 0);
+Check("PackOpenerPolicy registers unowned in-bag card BEFORE opening next pack even at 0 free slots",
+    regFirst.Action == PackOpenActionKind.RegisterCard && regFirst.ItemId == 9999);
+
+var skipComplete = PackOpenerPolicy.Evaluate(null, bagPacks, 0, PackOpenStopMode.StopWhenPackComplete, true, freeBagSlots: 5, consecutiveStalls: 0);
+Check("PackOpenerPolicy StopWhenPackComplete skips completed Bronze pack and opens incomplete Silver pack",
+    skipComplete.Action == PackOpenActionKind.OpenPack && skipComplete.ItemId == 10129);
+
+var exclOnly = PackOpenerPolicy.Evaluate(null, bagPacks, 0, PackOpenStopMode.StopWhenExclusivesComplete, true, freeBagSlots: 5, consecutiveStalls: 0);
+Check("PackOpenerPolicy StopWhenExclusivesComplete skips Bronze & Silver (no exclusive missing) and opens Gold",
+    exclOnly.Action == PackOpenActionKind.OpenPack && exclOnly.ItemId == 10130);
+
+var openAll = PackOpenerPolicy.Evaluate(null, bagPacks, 0, PackOpenStopMode.OpenAllInBag, true, freeBagSlots: 5, consecutiveStalls: 0);
+Check("PackOpenerPolicy OpenAllInBag opens completed Bronze pack first",
+    openAll.Action == PackOpenActionKind.OpenPack && openAll.ItemId == 10128);
+
+var singleTargetDone = PackOpenerPolicy.Evaluate(null, bagPacks, 10128, PackOpenStopMode.StopWhenPackComplete, true, freeBagSlots: 5, consecutiveStalls: 0);
+Check("PackOpenerPolicy targeting already-complete Bronze pack completes immediately without wasting packs",
+    singleTargetDone.Action == PackOpenActionKind.Complete);
+
+var fullBagMulti = PackOpenerPolicy.Evaluate(null, bagPacks, 10130, PackOpenStopMode.StopWhenPackComplete, true, freeBagSlots: 0, consecutiveStalls: 0);
+Check("PackOpenerPolicy stops cleanly when bag has 0 free slots and pack stack > 1",
+    fullBagMulti.Action == PackOpenActionKind.StopBlocked && fullBagMulti.Reason.Contains("背包已满"));
+
+var fullBagLastOne = PackOpenerPolicy.Evaluate(null, [new(10130, "黄金幻卡包", 1, packSummary)], 10130, PackOpenStopMode.StopWhenPackComplete, true, freeBagSlots: 0, consecutiveStalls: 0);
+Check("PackOpenerPolicy allows opening final single pack even with 0 free slots",
+    fullBagLastOne.Action == PackOpenActionKind.OpenPack && fullBagLastOne.ItemId == 10130);
+
+var stalled = PackOpenerPolicy.Evaluate(null, bagPacks, 0, PackOpenStopMode.OpenAllInBag, true, freeBagSlots: 10, consecutiveStalls: PackOpenerPolicy.MaxConsecutiveStalls);
+Check("PackOpenerPolicy triggers stall fuse after consecutive failed consumes",
+    stalled.Action == PackOpenActionKind.StopBlocked);
+
 Console.WriteLine($"{passed} offline checks passed.");

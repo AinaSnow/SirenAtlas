@@ -25,6 +25,8 @@ public sealed class Configuration : IPluginConfiguration
     public string ServiceUrlOverride { get; set; } = ""; // Empty => inherit from SirenTriad IPC
     public bool AutoRegisterDroppedCards { get; set; } = true;
     public bool EnablePackTooltip { get; set; } = true;
+    public PackOpenStopMode PackOpenStopMode { get; set; } = PackOpenStopMode.StopWhenPackComplete;
+    public bool AutoRegisterCardsWhileOpeningPacks { get; set; } = true;
     public bool PauseYesAlreadyDuringAutomation { get; set; } = true;
     public bool UseTextAdvanceForUnlockQuests { get; set; } = true;
 

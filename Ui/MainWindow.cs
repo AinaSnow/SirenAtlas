@@ -16,6 +16,7 @@ public sealed class MainWindow(
     GameStateReader state,
     IpcBridge ipc,
     Orchestrator orchestrator,
+    PackOpenerController packOpener,
     AtlasLogger logger)
 {
     public bool Visible { get; set; }
@@ -110,12 +111,18 @@ public sealed class MainWindow(
         if (!running)
         {
             if (ImGui.Button("开始全自动巡航"))
+            {
+                packOpener.Stop("启动主巡航");
                 orchestrator.StartCampaign();
+            }
 
             ImGui.SameLine();
             ImGui.BeginDisabled(!ipc.Questionable.IsAvailable || unlockCount == 0);
             if (ImGui.Button($"一键解锁全部前置 ({unlockCount})"))
+            {
+                packOpener.Stop("启动一键解锁");
                 orchestrator.StartUnlockAllQuests();
+            }
             ImGui.EndDisabled();
             if (ImGui.IsItemHovered(ImGuiHoveredFlags.AllowWhenDisabled))
                 ImGui.SetTooltip(!ipc.Questionable.IsAvailable
@@ -127,7 +134,10 @@ public sealed class MainWindow(
         else
         {
             if (ImGui.Button("急停 (/satlas stop)"))
+            {
+                packOpener.Stop("用户点击急停");
                 orchestrator.Stop("用户点击急停");
+            }
         }
 
         ImGui.SameLine();
@@ -692,7 +702,10 @@ public sealed class MainWindow(
             if (ImGui.IsItemHovered())
             {
                 var fullName = entries is { Count: > 0 } ? entries[0].PackName : pack.FallbackName;
+                var bagCount = packOpener.GetBagPackCount(pack.PackItemId);
                 var lines = new List<string> { $"{fullName} — {PackTooltipFormatter.BuildHeaderText(summary)}" };
+                if (bagCount > 0)
+                    lines.Add($"背包当前持有：{bagCount} 包");
                 if (summary.ExclusiveMissing.Length > 0)
                     lines.Add("独占：" + string.Join("、", summary.ExclusiveMissing.Select(PackTooltipFormatter.FormatCardLabel)));
                 if (summary.AlternativeMissing.Length > 0)
@@ -707,6 +720,74 @@ public sealed class MainWindow(
             ImGui.SameLine();
             if (ImGui.SmallButton("显示全部##clearPack"))
                 selectedPackItemId = 0;
+        }
+
+        // Auto-open card packs toolbar
+        var totalBagPacks = packOpener.GetTotalBagPackCount(0);
+        var selectedPackDef = selectedPackItemId != 0
+            ? ShopCatalogRules.AllTriadPacks.FirstOrDefault(p => p.PackItemId == selectedPackItemId)
+            : null;
+        var targetBagPacks = selectedPackDef != null ? packOpener.GetBagPackCount(selectedPackDef.PackItemId) : totalBagPacks;
+
+        if (packOpener.Running)
+        {
+            ImGui.PushStyleColor(ImGuiCol.Button, new Vector4(0.75f, 0.22f, 0.22f, 1f));
+            if (ImGui.Button("停止自动开包"))
+                packOpener.Stop("用户点击停止开包");
+            ImGui.PopStyleColor();
+        }
+        else
+        {
+            var canStart = !orchestrator.CampaignRunning && targetBagPacks > 0;
+            var startLabel = selectedPackDef != null
+                ? $"自动开{selectedPackDef.ShortLabel} (背包 {targetBagPacks} 包)"
+                : $"自动开卡包 (背包 {totalBagPacks} 包)";
+            ImGui.BeginDisabled(!canStart);
+            if (ImGui.Button(startLabel))
+                packOpener.Start(selectedPackDef?.PackItemId ?? 0);
+            ImGui.EndDisabled();
+            if (ImGui.IsItemHovered(ImGuiHoveredFlags.AllowWhenDisabled) && !canStart)
+            {
+                ImGui.SetTooltip(orchestrator.CampaignRunning
+                    ? "主巡航运行中，请先停止巡航"
+                    : "背包中没有对应的幻卡包（可先在金碟卡商批量购买后再开）");
+            }
+
+            if (selectedPackDef != null && totalBagPacks > targetBagPacks)
+            {
+                ImGui.SameLine();
+                ImGui.BeginDisabled(orchestrator.CampaignRunning);
+                if (ImGui.SmallButton($"开全部包({totalBagPacks})"))
+                    packOpener.Start(0);
+                ImGui.EndDisabled();
+            }
+        }
+
+        ImGui.SameLine();
+        var stopMode = (int)config.PackOpenStopMode;
+        ImGui.SetNextItemWidth(165);
+        if (ImGui.Combo("停手策略##packStop", ref stopMode, "全齐即停（跳过已齐包）\0独占全齐即停\0开完背包全部卡包\0"))
+        {
+            config.PackOpenStopMode = (PackOpenStopMode)Math.Clamp(stopMode, 0, 2);
+            pi.SavePluginConfig(config);
+        }
+
+        ImGui.SameLine();
+        var autoReg = config.AutoRegisterCardsWhileOpeningPacks;
+        if (ImGui.Checkbox("顺手登记新卡", ref autoReg))
+        {
+            config.AutoRegisterCardsWhileOpeningPacks = autoReg;
+            pi.SavePluginConfig(config);
+        }
+        if (ImGui.IsItemHovered())
+            ImGui.SetTooltip("开出未拥有的幻卡后立即自动登记到图鉴，这样配合「全齐即停」可以在凑齐瞬间停手不浪费剩余卡包。");
+
+        if (packOpener.Running || !string.Equals(packOpener.StatusMessage, "就绪", StringComparison.Ordinal))
+        {
+            if (packOpener.Running)
+                ImGui.TextColored(new Vector4(0.35f, 0.9f, 0.45f, 1f), $"开包状态：{packOpener.StatusMessage}");
+            else
+                ImGui.TextDisabled($"开包状态：{packOpener.StatusMessage}");
         }
     }
 
