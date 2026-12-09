@@ -29,7 +29,8 @@ public sealed record StaticShopCard(
     uint[] RequiredQuestIds,
     uint RequiredUnlockLinkId,
     uint RequiredAchievementId,
-    string RequiredAchievementName);
+    string RequiredAchievementName,
+    uint PackItemId = 0);
 
 internal static class ShopCatalogBuilder
 {
@@ -329,17 +330,22 @@ internal static class ShopCatalogBuilder
         foreach (var item in directByCard.Values.OrderBy(v => v.Card.CategoryLabel, StringComparer.Ordinal).ThenBy(v => v.Card.Costs[0].CostCount).ThenBy(v => v.Card.CardId))
             result.Add(item.Card);
 
-        // 4. Add Gold Saucer MGP Triad Pack entries (localized pack name, live MGP cost, Gold Saucer Card Trader NPC)
+        // 4. Add Gold Saucer MGP Triad Pack + Platinum Tournament Pack entries
         var directCardIds = directByCard.Keys.ToHashSet();
         var traderNpc = ResolveBestNpc(ShopCatalogRules.GoldSaucerCardTraderShopId);
         var traderPlace = traderNpc.Loc != null ? resolvePlaceName(traderNpc.Loc.TerritoryTypeId) : "金碟游乐场";
         var mgpName = FormatCurrencyName(itemSheet, ShopCatalogRules.MgpItemId);
 
-        foreach (var pack in ShopCatalogRules.MgpTriadPacks)
+        foreach (var pack in ShopCatalogRules.AllTriadPacks)
         {
             var packName = itemSheet.GetRowOrDefault(pack.PackItemId)?.Name.ToString().Trim();
             if (string.IsNullOrWhiteSpace(packName)) packName = pack.FallbackName;
-            var packCost = packCostsFromShop.TryGetValue(pack.PackItemId, out var liveCost) ? liveCost : pack.FallbackMgpCost;
+            var packCost = pack.IsTournamentReward
+                ? 0u
+                : (packCostsFromShop.TryGetValue(pack.PackItemId, out var liveCost) ? liveCost : pack.FallbackMgpCost);
+            var packCosts = pack.IsTournamentReward
+                ? Array.Empty<StaticShopCost>()
+                : new[] { new StaticShopCost(ShopCatalogRules.MgpItemId, mgpName, packCost) };
 
             foreach (var cid in pack.CardIds)
             {
@@ -349,13 +355,13 @@ internal static class ShopCatalogBuilder
                     Key: $"pack:{cid}:{pack.PackItemId}",
                     CardId: cid,
                     Kind: ShopAcquisitionKind.CardPack,
-                    CategoryLabel: "MGP 卡包",
-                    ShopId: ShopCatalogRules.GoldSaucerCardTraderShopId,
+                    CategoryLabel: pack.IsTournamentReward ? "大会卡包" : "MGP 卡包",
+                    ShopId: pack.IsTournamentReward ? 0u : ShopCatalogRules.GoldSaucerCardTraderShopId,
                     PackName: packName,
                     IsPackExclusive: isExclusive,
-                    Costs: [new StaticShopCost(ShopCatalogRules.MgpItemId, mgpName, packCost)],
-                    ENpcDataId: traderNpc.EnpcId,
-                    NpcName: traderNpc.Name,
+                    Costs: packCosts,
+                    ENpcDataId: pack.IsTournamentReward ? 0u : traderNpc.EnpcId,
+                    NpcName: pack.IsTournamentReward ? "幻卡大赛 / 公开赛" : traderNpc.Name,
                     TerritoryTypeId: traderNpc.Loc?.TerritoryTypeId ?? 0u,
                     MapId: traderNpc.Loc?.MapId ?? 0u,
                     PlaceName: traderPlace,
@@ -368,7 +374,8 @@ internal static class ShopCatalogBuilder
                     RequiredQuestIds: [],
                     RequiredUnlockLinkId: 0,
                     RequiredAchievementId: 0,
-                    RequiredAchievementName: ""));
+                    RequiredAchievementName: "",
+                    PackItemId: pack.PackItemId));
             }
         }
 

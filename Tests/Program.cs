@@ -329,15 +329,76 @@ Check("Affordable shop filter requires unlocked AND enough currency",
     && ShopCatalogRules.MatchesShopFilter(packExcl, 1)
     && !ShopCatalogRules.MatchesShopFilter(directPoor, 1)
     && !ShopCatalogRules.MatchesShopFilter(directLocked, 1));
-Check("MGP pack filter includes non-exclusive pack cards so players can see alternative pack sources",
+var packOwned = MakeShop(262, owned: true, ShopAcquisitionKind.CardPack, false, 3240, 10000);
+Check("Missing pack filter (3) shows missing exclusive + non-exclusive pack cards and hides owned & direct",
     ShopCatalogRules.MatchesShopFilter(packExcl, 3)
     && ShopCatalogRules.MatchesShopFilter(packDup, 3)
+    && !ShopCatalogRules.MatchesShopFilter(packOwned, 3)
     && !ShopCatalogRules.MatchesShopFilter(directReady, 3));
-Check("Locked shop filter captures quest/achievement-gated missing cards",
-    ShopCatalogRules.MatchesShopFilter(directLocked, 4)
+Check("All pack filter (4) includes owned and missing pack cards",
+    ShopCatalogRules.MatchesShopFilter(packExcl, 4)
+    && ShopCatalogRules.MatchesShopFilter(packDup, 4)
+    && ShopCatalogRules.MatchesShopFilter(packOwned, 4)
     && !ShopCatalogRules.MatchesShopFilter(directReady, 4));
-Check("ShopCatalogRules covers all 6 MGP Triad Packs with unique card IDs per pack",
+Check("Locked shop filter (5) captures quest/achievement-gated missing cards",
+    ShopCatalogRules.MatchesShopFilter(directLocked, 5)
+    && !ShopCatalogRules.MatchesShopFilter(directReady, 5));
+Check("ShopCatalogRules covers 6 MGP Triad Packs plus Platinum pack (7 total) with unique card IDs per pack",
     ShopCatalogRules.MgpTriadPacks.Length == 6
-    && ShopCatalogRules.MgpTriadPacks.All(p => p.CardIds.Length > 0 && p.CardIds.Length == p.CardIds.Distinct().Count()));
+    && ShopCatalogRules.AllTriadPacks.Length == 7
+    && ShopCatalogRules.PlatinumTriadPack.PackItemId == 10077
+    && ShopCatalogRules.PlatinumTriadPack.CardIds.Length == 12
+    && ShopCatalogRules.AllTriadPacks.All(p => p.CardIds.Length > 0 && p.CardIds.Length == p.CardIds.Distinct().Count()));
+
+// 12. Card Pack ItemDetail tooltip annotation logic
+Check("PackTooltipFormatter normalizes NQ, collectible, HQ, and rejects invalid hovered IDs",
+    PackTooltipFormatter.NormalizeHoveredItemId(10128) == 10128
+    && PackTooltipFormatter.NormalizeHoveredItemId(510128) == 10128
+    && PackTooltipFormatter.NormalizeHoveredItemId(1010128) == 10128
+    && PackTooltipFormatter.NormalizeHoveredItemId(0) == 0
+    && PackTooltipFormatter.NormalizeHoveredItemId(2000001) == 0);
+
+var descPrefix = PackTooltipFormatter.ExtractDescriptionPrefix("「トリプルトライアド」で使用するカードがランダムで封入されているパック。\n[グレード3]");
+var tooltipSlots = new string?[20];
+tooltipSlots[0] = "トライアドパック・ゴールド";
+tooltipSlots[13] = "「トリプルトライアド」で使用するカードがランダムで封入されているパック。\n[グレード3]";
+Check("PackTooltipFormatter locates default index 13 when title and description match",
+    PackTooltipFormatter.FindDescriptionIndex(tooltipSlots, "トライアドパック・ゴールド", descPrefix) == 13);
+
+var shiftedSlots = new string?[20];
+shiftedSlots[0] = "トライアドパック・ゴールド";
+shiftedSlots[14] = tooltipSlots[13];
+Check("PackTooltipFormatter falls back to scanning when Description shifts from index 13 to 14",
+    PackTooltipFormatter.FindDescriptionIndex(shiftedSlots, "トライアドパック・ゴールド", descPrefix) == 14);
+
+shiftedSlots[0] = "ポーション";
+Check("PackTooltipFormatter refuses to annotate when title slot mismatches pack name",
+    PackTooltipFormatter.FindDescriptionIndex(shiftedSlots, "トライアドパック・ゴールド", descPrefix) == -1);
+Check("PackTooltipFormatter detects already-annotated descriptions idempotently",
+    PackTooltipFormatter.AlreadyAnnotated("orig\n\n【SirenAtlas】缺 1/15 张")
+    && !PackTooltipFormatter.AlreadyAnnotated(tooltipSlots[13]));
+
+var packStatuses = new PackCardStatus[]
+{
+    new(51, "アルテマウェポン", 4, IsOwned: true, InInventory: false, IsExclusive: false),
+    new(68, "ウォーリア・オブ・ライト", 5, IsOwned: false, InInventory: true, IsExclusive: true),
+    new(76, "ジタン・トライバル", 5, IsOwned: false, InInventory: false, IsExclusive: true),
+    new(55, "シヴァ", 4, IsOwned: false, InInventory: false, IsExclusive: false),
+};
+var packSummary = PackTooltipFormatter.Summarize(packStatuses);
+Check("PackTooltipFormatter summarizes exclusive vs alternative missing cards sorted by star and tags in-bag cards",
+    packSummary.TotalCount == 4
+    && packSummary.OwnedCount == 1
+    && packSummary.MissingCount == 3
+    && packSummary.ExclusiveMissingCount == 2
+    && packSummary.AlternativeMissing.Length == 1
+    && PackTooltipFormatter.BuildHeaderText(packSummary) == "【SirenAtlas】缺 3/4 张（独占缺 2）："
+    && PackTooltipFormatter.FormatCardLabel(packSummary.ExclusiveMissing[0]) == "ウォーリア・オブ・ライト(★5)[包内]"
+    && PackTooltipFormatter.FormatCardLabel(packSummary.ExclusiveMissing[1]) == "ジタン・トライバル(★5)");
+
+var completeSummary = PackTooltipFormatter.Summarize([packStatuses[0]]);
+Check("PackTooltipFormatter formats completed pack cleanly",
+    completeSummary.MissingCount == 0
+    && PackTooltipFormatter.BuildHeaderText(completeSummary) == "【SirenAtlas】该卡包已全齐 (1/1)");
 
 Console.WriteLine($"{passed} offline checks passed.");

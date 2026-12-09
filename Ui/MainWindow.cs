@@ -25,8 +25,9 @@ public sealed class MainWindow(
     private string combatSearch = "";
     private int combatFilter = 1; // 0=全部, 1=缺卡可自动, 2=FATE, 3=缺卡需手动/无路径, 4=已完成
     private string shopSearch = "";
-    private int shopFilter = 0; // 0=缺卡(直兑+独占卡包), 1=当前可立即兑换, 2=仅直接兑换, 3=仅MGP卡包, 4=前置未解锁, 5=已拥有, 6=全部
+    private int shopFilter = 0; // 0=缺卡(直兑+独占卡包), 1=当前可立即兑换, 2=仅直接兑换, 3=仅卡包(缺卡), 4=仅卡包(全部), 5=前置未解锁, 6=已拥有, 7=全部
     private int shopCategoryIndex = 0; // 0=全部来源, 1..N=catalog.ShopCategories
+    private uint selectedPackItemId = 0; // 0=不限卡包, >0=按具体幻卡包筛选
     private string engineCheckResult = "";
     private Task<string>? engineCheckTask;
 
@@ -432,14 +433,17 @@ public sealed class MainWindow(
 
     private void DrawShopTab()
     {
+        DrawPackSummaryBar();
+        ImGui.Separator();
+
         ImGui.SetNextItemWidth(220);
         ImGui.InputText("搜索卡名 / NPC / 区域 / 货币##shop", ref shopSearch, 64);
         ImGui.SameLine();
-        ImGui.SetNextItemWidth(205);
+        ImGui.SetNextItemWidth(220);
         ImGui.Combo(
             "筛选##shop",
             ref shopFilter,
-            "缺卡（直接兑换 + 独占卡包）\0缺卡且当前可立即兑换\0仅直接兑换（全部）\0仅 MGP 卡包（含可替代掉落）\0前置未解锁（缺卡）\0已拥有\0全部（直接兑换 + 独占卡包）\0");
+            "缺卡（直接兑换 + 独占卡包）\0缺卡且当前可立即兑换\0仅直接兑换（全部）\0仅卡包（缺卡，含可替代掉落）\0仅卡包（全部，含已拥有）\0前置未解锁（缺卡）\0已拥有\0全部（直接兑换 + 独占卡包）\0");
 
         var categories = catalog.ShopCategories;
         if (shopCategoryIndex > categories.Count)
@@ -448,7 +452,8 @@ public sealed class MainWindow(
         ImGui.SameLine();
         ImGui.SetNextItemWidth(120);
         var catComboItems = "全部分类\0" + string.Join('\0', categories) + "\0";
-        ImGui.Combo("分类##shopCat", ref shopCategoryIndex, catComboItems);
+        if (ImGui.Combo("分类##shopCat", ref shopCategoryIndex, catComboItems))
+            selectedPackItemId = 0;
 
         var selectedCategory = shopCategoryIndex > 0 && shopCategoryIndex <= categories.Count
             ? categories[shopCategoryIndex - 1]
@@ -457,6 +462,7 @@ public sealed class MainWindow(
         var filtered = new List<ShopCardRecord>(catalog.ShopCards.Count);
         foreach (var item in catalog.ShopCards)
         {
+            if (selectedPackItemId != 0 && item.PackItemId != selectedPackItemId) continue;
             if (!ShopCatalogRules.MatchesShopFilter(item, shopFilter)) continue;
             if (selectedCategory != null && !string.Equals(item.CategoryLabel, selectedCategory, StringComparison.Ordinal)) continue;
             if (!string.IsNullOrWhiteSpace(shopSearch)
@@ -527,18 +533,24 @@ public sealed class MainWindow(
             // 3. Cost / Pack
             ImGui.TableNextColumn();
             var costText = item.Kind == ShopAcquisitionKind.CardPack
-                ? $"{item.PackName} ({item.Costs[0].CostCount:N0} MGP/包)"
+                ? (item.Costs.Length > 0
+                    ? $"{item.PackName} ({item.Costs[0].CostCount:N0} MGP/包)"
+                    : $"{item.PackName}（大赛奖励）")
                 : item.Costs.Length == 1
                     ? $"{item.Costs[0].CostCount:N0} {item.Costs[0].CurrencyName}"
-                    : $"{item.Costs.Length} 种材料（悬停查看）";
+                    : item.Costs.Length > 1
+                        ? $"{item.Costs.Length} 种材料（悬停查看）"
+                        : "特殊获取";
             if (item.IsOwned)
                 ImGui.TextDisabled(costText);
+            else if (item.Costs.Length == 0)
+                ImGui.TextColored(new Vector4(0.45f, 0.78f, 1f, 1f), costText);
             else if (item.CanAfford)
                 ImGui.TextColored(new Vector4(0.35f, 0.9f, 0.45f, 1f), costText);
             else
                 ImGui.TextColored(new Vector4(0.95f, 0.72f, 0.3f, 1f), costText);
 
-            if (ImGui.IsItemHovered())
+            if (ImGui.IsItemHovered() && item.Costs.Length > 0)
             {
                 var lines = item.Costs.Select(c => $"{c.CurrencyName}：{c.OwnedCount:N0} / {c.CostCount:N0}" + (c.CanAfford ? " (足够)" : $" (差 {c.CostCount - c.OwnedCount:N0})"));
                 ImGui.SetTooltip(string.Join("\n", lines));
@@ -567,6 +579,10 @@ public sealed class MainWindow(
                 ImGui.TextColored(new Vector4(0.95f, 0.48f, 0.35f, 1f), "前置未解锁");
                 if (ImGui.IsItemHovered())
                     ImGui.SetTooltip(FormatShopLockTooltip(item));
+            }
+            else if (item.Kind == ShopAcquisitionKind.CardPack && item.Costs.Length == 0)
+            {
+                ImGui.TextColored(new Vector4(0.45f, 0.78f, 1f, 1f), "大赛奖励");
             }
             else if (item.CanAfford)
             {
@@ -605,6 +621,93 @@ public sealed class MainWindow(
         }
 
         ImGui.EndTable();
+    }
+
+    private void DrawPackSummaryBar()
+    {
+        var enableTooltip = config.EnablePackTooltip;
+        ImGui.Text("幻卡包缺卡汇总：");
+        ImGui.SameLine();
+        if (ImGui.Checkbox("悬停卡包物品时在游戏提示中标注缺卡", ref enableTooltip))
+        {
+            config.EnablePackTooltip = enableTooltip;
+            pi.SavePluginConfig(config);
+        }
+        if (ImGui.IsItemHovered())
+            ImGui.SetTooltip("在金碟卡商商店、背包、雇员、陆行鸟鞍囊或聊天链接中悬停任意幻卡包时，自动在物品说明下方标注缺卡与独占状态。");
+
+        var byPack = new Dictionary<uint, List<ShopCardRecord>>();
+        foreach (var item in catalog.ShopCards)
+        {
+            if (item.Kind != ShopAcquisitionKind.CardPack || item.PackItemId == 0) continue;
+            if (!byPack.TryGetValue(item.PackItemId, out var list))
+            {
+                list = [];
+                byPack[item.PackItemId] = list;
+            }
+            list.Add(item);
+        }
+
+        for (var i = 0; i < ShopCatalogRules.AllTriadPacks.Length; i++)
+        {
+            var pack = ShopCatalogRules.AllTriadPacks[i];
+            if (i > 0) ImGui.SameLine();
+
+            var entries = byPack.GetValueOrDefault(pack.PackItemId);
+            var statuses = entries == null
+                ? []
+                : entries.Select(e => new PackCardStatus(e.CardId, e.CardName, e.Stars, e.IsOwned, e.InInventory, e.IsPackExclusive)).ToArray();
+            var summary = PackTooltipFormatter.Summarize(statuses);
+
+            var statusText = summary.MissingCount == 0
+                ? "已齐"
+                : summary.ExclusiveMissingCount > 0
+                    ? $"缺{summary.MissingCount}(独{summary.ExclusiveMissingCount})"
+                    : $"缺{summary.MissingCount}";
+            var isSelected = selectedPackItemId == pack.PackItemId;
+            var label = $"{pack.ShortLabel} {statusText}##packChip{pack.PackItemId}";
+
+            var btnColor = summary.MissingCount == 0
+                ? new Vector4(0.18f, 0.45f, 0.24f, isSelected ? 1f : 0.72f)
+                : summary.ExclusiveMissingCount > 0
+                    ? new Vector4(0.62f, 0.44f, 0.12f, isSelected ? 1f : 0.78f)
+                    : new Vector4(0.18f, 0.40f, 0.62f, isSelected ? 1f : 0.75f);
+
+            ImGui.PushStyleColor(ImGuiCol.Button, btnColor);
+            if (ImGui.SmallButton(label))
+            {
+                if (isSelected)
+                {
+                    selectedPackItemId = 0;
+                }
+                else
+                {
+                    selectedPackItemId = pack.PackItemId;
+                    shopCategoryIndex = 0;
+                    shopFilter = summary.MissingCount > 0 ? 3 : 4;
+                }
+            }
+            ImGui.PopStyleColor();
+
+            if (ImGui.IsItemHovered())
+            {
+                var fullName = entries is { Count: > 0 } ? entries[0].PackName : pack.FallbackName;
+                var lines = new List<string> { $"{fullName} — {PackTooltipFormatter.BuildHeaderText(summary)}" };
+                if (summary.ExclusiveMissing.Length > 0)
+                    lines.Add("独占：" + string.Join("、", summary.ExclusiveMissing.Select(PackTooltipFormatter.FormatCardLabel)));
+                if (summary.AlternativeMissing.Length > 0)
+                    lines.Add("可替代：" + string.Join("、", summary.AlternativeMissing.Select(PackTooltipFormatter.FormatCardLabel)));
+                lines.Add(isSelected ? "（再次点击取消单包筛选）" : "（点击仅看该卡包内容）");
+                ImGui.SetTooltip(string.Join("\n", lines));
+            }
+        }
+
+        if (selectedPackItemId != 0)
+        {
+            ImGui.SameLine();
+            if (ImGui.SmallButton("显示全部##clearPack"))
+                selectedPackItemId = 0;
+        }
     }
 
     private string FormatShopLockTooltip(ShopCardRecord item)

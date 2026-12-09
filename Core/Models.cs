@@ -291,7 +291,8 @@ public sealed record ShopCardRecord(
     string RequiredAchievementName,
     bool IsQuestUnlocked,
     bool IsUnlockLinkUnlocked,
-    bool? IsAchievementUnlocked)
+    bool? IsAchievementUnlocked,
+    uint PackItemId = 0)
 {
     public bool IsUnlocked => IsQuestUnlocked && IsUnlockLinkUnlocked && (IsAchievementUnlocked ?? true);
     public bool CanAfford => Costs.Length > 0 && Costs.All(c => c.CanAfford);

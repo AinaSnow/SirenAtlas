@@ -22,6 +22,7 @@ public sealed class Plugin : IDalamudPlugin
     private readonly IpcBridge ipc;
     private readonly Orchestrator orchestrator;
     private readonly MainWindow mainWindow;
+    private readonly PackTooltipHook packTooltip;
     private bool hooksRegistered;
     private bool needsInitialRefresh = true;
     private DateTime nextTickUtc = DateTime.MinValue;
@@ -37,6 +38,7 @@ public sealed class Plugin : IDalamudPlugin
         IObjectTable objects,
         ICondition condition,
         IFateTable fateTable,
+        IAddonLifecycle addonLifecycle,
         IPluginLog log)
     {
         this.pi = pi;
@@ -55,6 +57,7 @@ public sealed class Plugin : IDalamudPlugin
             ipc = new IpcBridge(pi, commands, log);
             var addons = new AddonHelper(gui, objects, logger);
             orchestrator = new Orchestrator(config, catalog, state, aetherytes, ipc, addons, fateTable, commands, logger);
+            packTooltip = new PackTooltipHook(addonLifecycle, gui, data, config, catalog, state, logger);
             mainWindow = new MainWindow(pi, config, catalog, state, ipc, orchestrator, logger);
 
             commands.AddHandler(CommandName, new CommandInfo(OnCommand)
@@ -137,6 +140,7 @@ public sealed class Plugin : IDalamudPlugin
             pi.UiBuilder.OpenConfigUi -= Show;
             commands.RemoveHandler(CommandName);
         }
+        packTooltip?.Dispose();
         orchestrator?.Dispose();
         ipc?.Dispose();
         logger?.Dispose();

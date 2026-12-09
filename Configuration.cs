@@ -24,6 +24,7 @@ public sealed class Configuration : IPluginConfiguration
     public string DedicatedDeckName { get; set; } = "SirenAtlas Auto";
     public string ServiceUrlOverride { get; set; } = ""; // Empty => inherit from SirenTriad IPC
     public bool AutoRegisterDroppedCards { get; set; } = true;
+    public bool EnablePackTooltip { get; set; } = true;
     public bool PauseYesAlreadyDuringAutomation { get; set; } = true;
     public bool UseTextAdvanceForUnlockQuests { get; set; } = true;
 

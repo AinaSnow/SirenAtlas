@@ -4,7 +4,9 @@ public sealed record TriadPackDefinition(
     uint PackItemId,
     uint FallbackMgpCost,
     string FallbackName,
-    int[] CardIds);
+    string ShortLabel,
+    int[] CardIds,
+    bool IsTournamentReward = false);
 
 public static class ShopCatalogRules
 {
@@ -34,12 +36,22 @@ public static class ShopCatalogRules
     // Localized pack names and live MGP prices are read from Lumina Item/SpecialShop when available.
     public static readonly TriadPackDefinition[] MgpTriadPacks =
     [
-        new(10128, 520,  "青铜幻卡包", [4, 5, 8, 11, 12, 24, 25, 26, 27, 38, 147, 156, 157, 159, 162]),
-        new(10129, 1150, "白银幻卡包", [14, 15, 16, 17, 19, 21, 40, 41, 42, 43, 50, 56, 57, 129]),
-        new(10130, 2160, "黄金幻卡包", [28, 29, 30, 34, 51, 53, 54, 55, 58, 65, 66, 67, 68, 76, 122]),
-        new(13380, 8000, "秘银幻卡包", [39, 52, 70, 72, 73, 108, 109, 113, 123]),
-        new(17702, 2160, "帝国幻卡包", [119, 171, 172, 175, 176, 180]),
-        new(28652, 3240, "梦幻幻卡包", [260, 261, 262, 263, 267, 273, 275, 277, 278, 280, 281]),
+        new(10128, 520,  "青铜幻卡包", "青铜包", [4, 5, 8, 11, 12, 24, 25, 26, 27, 38, 147, 156, 157, 159, 162]),
+        new(10129, 1150, "白银幻卡包", "白银包", [14, 15, 16, 17, 19, 21, 40, 41, 42, 43, 50, 56, 57, 129]),
+        new(10130, 2160, "黄金幻卡包", "黄金包", [28, 29, 30, 34, 51, 53, 54, 55, 58, 65, 66, 67, 68, 76, 122]),
+        new(13380, 8000, "秘银幻卡包", "秘银包", [39, 52, 70, 72, 73, 108, 109, 113, 123]),
+        new(17702, 2160, "帝国幻卡包", "帝国包", [119, 171, 172, 175, 176, 180]),
+        new(28652, 3240, "梦幻幻卡包", "梦幻包", [260, 261, 262, 263, 267, 273, 275, 277, 278, 280, 281]),
+    ];
+
+    // Tournament reward pack (bi-weekly & open tournaments, not sold for MGP).
+    public static readonly TriadPackDefinition PlatinumTriadPack =
+        new(10077, 0, "白金幻卡包", "白金包", [51, 55, 57, 59, 60, 63, 69, 71, 77, 80, 138, 153], IsTournamentReward: true);
+
+    public static readonly TriadPackDefinition[] AllTriadPacks =
+    [
+        .. MgpTriadPacks,
+        PlatinumTriadPack,
     ];
 
     public static bool ShouldExcludeEventShop(uint requiredFestivalId, IReadOnlyCollection<uint> attachedEnpcIds)
@@ -101,13 +113,15 @@ public static class ShopCatalogRules
             && item.CanAfford,
         // 2 = 仅直接兑换（全部）
         2 => item.Kind == ShopAcquisitionKind.DirectExchange,
-        // 3 = 仅 MGP 卡包（含可替代掉落的卡）
-        3 => item.Kind == ShopAcquisitionKind.CardPack,
-        // 4 = 前置未解锁（缺卡）
-        4 => !item.IsOwned && !item.IsUnlocked,
-        // 5 = 已拥有（直接兑换 + 独占卡包）
-        5 => item.IsOwned && (item.Kind == ShopAcquisitionKind.DirectExchange || item.IsPackExclusive),
-        // 6 = 全部（含已拥有，直接兑换 + 独占卡包）
+        // 3 = 仅卡包（缺卡，含可替代掉落）
+        3 => item.Kind == ShopAcquisitionKind.CardPack && !item.IsOwned,
+        // 4 = 仅卡包（全部，含已拥有与可替代掉落）
+        4 => item.Kind == ShopAcquisitionKind.CardPack,
+        // 5 = 前置未解锁（缺卡）
+        5 => !item.IsOwned && !item.IsUnlocked,
+        // 6 = 已拥有（直接兑换 + 独占卡包）
+        6 => item.IsOwned && (item.Kind == ShopAcquisitionKind.DirectExchange || item.IsPackExclusive),
+        // 7 = 全部（含已拥有，直接兑换 + 独占卡包）
         _ => item.Kind == ShopAcquisitionKind.DirectExchange || item.IsPackExclusive,
     };
 }

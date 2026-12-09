@@ -26,6 +26,7 @@ public sealed class AtlasCatalog
     private readonly List<StaticNpc> staticNpcs = [];
     private readonly List<StaticCombatTarget> staticCombats = [];
     private List<StaticShopCard> staticShopCards = [];
+    private readonly Dictionary<uint, List<(int CardId, bool IsExclusive)>> staticPackEntries = [];
     private readonly Dictionary<uint, string> questNames = [];
     private readonly Dictionary<uint, QuestNodeInfo> questGraph = [];
     private readonly Dictionary<string, string> localizedRuleToCanonical = new(StringComparer.OrdinalIgnoreCase);
@@ -68,6 +69,23 @@ public sealed class AtlasCatalog
     public NpcRecord? FindNpc(uint triadRowId) => Npcs.FirstOrDefault(n => n.TriadRowId == triadRowId);
 
     public CombatTargetRecord? FindCombatTarget(string key) => CombatTargets.FirstOrDefault(c => c.Key == key);
+
+    public PackCardStatus[] BuildLivePackCardStatuses(uint packItemId, IReadOnlySet<uint> inventoryItems)
+    {
+        if (!staticPackEntries.TryGetValue(packItemId, out var entries) || entries.Count == 0)
+            return [];
+
+        var list = new List<PackCardStatus>(entries.Count);
+        foreach (var (cardId, isExclusive) in entries)
+        {
+            if (!staticCards.TryGetValue(cardId, out var sc))
+                continue;
+            var owned = state.IsCardOwned(cardId);
+            var inBag = !owned && sc.ItemId != 0 && inventoryItems.Contains(sc.ItemId);
+            list.Add(new PackCardStatus(sc.CardId, sc.Name, sc.Stars, owned, inBag, isExclusive));
+        }
+        return list.ToArray();
+    }
 
     public void Refresh(
         Func<uint, bool>? isAutoDutyPathAvailable = null,
@@ -242,7 +260,8 @@ public sealed class AtlasCatalog
                 sc.RequiredAchievementName,
                 questUnlocked,
                 linkUnlocked,
-                achUnlocked));
+                achUnlocked,
+                sc.PackItemId));
         }
         ShopCards = shopList;
         LastRefreshUtc = DateTime.UtcNow;
@@ -537,9 +556,21 @@ public sealed class AtlasCatalog
                 ClassifyAccess,
                 tid => ResolveTerritoryPlaceName(territorySheet, tid));
 
+            staticPackEntries.Clear();
+            foreach (var sc in staticShopCards)
+            {
+                if (sc.Kind != ShopAcquisitionKind.CardPack || sc.PackItemId == 0) continue;
+                if (!staticPackEntries.TryGetValue(sc.PackItemId, out var list))
+                {
+                    list = [];
+                    staticPackEntries[sc.PackItemId] = list;
+                }
+                list.Add((sc.CardId, sc.IsPackExclusive));
+            }
+
             var categoryOrder = new[]
             {
-                "金碟 MGP", "MGP 卡包", "双色宝石", "友好部族", "宇宙探索",
+                "金碟 MGP", "MGP 卡包", "大会卡包", "双色宝石", "友好部族", "宇宙探索",
                 "同盟徽章", "博兹雅", "重建苍天街", "无人岛", "PvP 狼印", "新月岛", "极神图腾", "其他兑换",
             };
             var presentCats = staticShopCards.Select(s => s.CategoryLabel).ToHashSet(StringComparer.Ordinal);
