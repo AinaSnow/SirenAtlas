@@ -15,6 +15,8 @@ public sealed class Configuration : IPluginConfiguration
     public bool IncludeBattlehall { get; set; } = true;
     public bool IncludeMultiAreaRoutes { get; set; } = true;
     public bool PreferUnsyncDuties { get; set; } = true;
+    public int DutySupportMinLevel { get; set; } = DutyModeSelector.DefaultSupportMinLevel;
+    public bool PreferTrustOverSupport { get; set; } = false;
     public bool IncludeFateDrops { get; set; } = true;
     public bool SkipCardsAvailableFromNpcInCombat { get; set; } = true;
 
@@ -55,6 +57,8 @@ public sealed class Configuration : IPluginConfiguration
         IncludeBattlehall = IncludeBattlehall,
         IncludeMultiAreaRoutes = IncludeMultiAreaRoutes,
         PreferUnsyncDuties = PreferUnsyncDuties,
+        DutySupportMinLevel = DutySupportMinLevel,
+        PreferTrustOverSupport = PreferTrustOverSupport,
         IncludeFateDrops = IncludeFateDrops,
         SkipCardsAvailableFromNpcInCombat = SkipCardsAvailableFromNpcInCombat,
         PlayerLevel = playerLevel,

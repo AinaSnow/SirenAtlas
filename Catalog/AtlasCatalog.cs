@@ -222,7 +222,9 @@ public sealed class AtlasCatalog
                 sc.AllowUndersized,
                 unlocked,
                 hasPath,
-                rewards));
+                rewards,
+                sc.SupportsDutySupport,
+                sc.SupportsTrust));
         }
         CombatTargets = combatList;
 
@@ -608,6 +610,16 @@ public sealed class AtlasCatalog
     {
         var cfcSheet = data.GetExcelSheet<ContentFinderCondition>();
         var fateSheet = data.GetExcelSheet<Fate>();
+        var dawnSheet = data.GetExcelSheet<DawnContent>();
+        var dawnTrustByCfc = new Dictionary<uint, bool>();
+        if (dawnSheet != null)
+        {
+            foreach (var dc in dawnSheet)
+            {
+                if (dc.Content.RowId != 0)
+                    dawnTrustByCfc[dc.Content.RowId] = dc.Unknown13;
+            }
+        }
 
         // Group duty drops by ContentFinderConditionId so a dungeon dropping 2 cards is 1 target
         var dutyGroups = new Dictionary<uint, (string Kind, CombatAutomationTier Tier, List<int> CardIds, string FallbackName)>();
@@ -677,6 +689,7 @@ public sealed class AtlasCatalog
             var instanceContentId = cfc?.Content.RowId ?? 0u;
             var reqLevel = cfc?.ClassJobLevelRequired ?? (byte)0;
             var allowUndersized = cfc?.AllowUndersized ?? false;
+            var supportsDutySupport = dawnTrustByCfc.TryGetValue(cfcId, out var supportsTrust);
             var zoneName = ResolveTerritoryPlaceName(territorySheet, territoryId);
 
             staticCombats.Add(new StaticCombatTarget(
@@ -691,7 +704,9 @@ public sealed class AtlasCatalog
                 zoneName,
                 reqLevel,
                 allowUndersized,
-                g.CardIds.ToArray()));
+                g.CardIds.ToArray(),
+                supportsDutySupport,
+                supportsTrust));
         }
     }
 
@@ -729,5 +744,6 @@ public sealed class AtlasCatalog
         string Key, string Kind, CombatAutomationTier Tier,
         uint ContentFinderConditionId, uint InstanceContentId, uint TerritoryTypeId,
         uint[] FateIds, string DisplayName, string ZoneName,
-        byte RequiredLevel, bool AllowUndersized, int[] RewardCardIds);
+        byte RequiredLevel, bool AllowUndersized, int[] RewardCardIds,
+        bool SupportsDutySupport = false, bool SupportsTrust = false);
 }

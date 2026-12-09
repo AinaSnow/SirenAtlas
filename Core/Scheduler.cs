@@ -8,6 +8,8 @@ public sealed class SchedulerOptions
     public bool IncludeBattlehall { get; set; } = true;
     public bool IncludeMultiAreaRoutes { get; set; } = true;
     public bool PreferUnsyncDuties { get; set; } = true;
+    public int DutySupportMinLevel { get; set; } = DutyModeSelector.DefaultSupportMinLevel;
+    public bool PreferTrustOverSupport { get; set; } = false;
     public bool IncludeFateDrops { get; set; } = true;
     public bool SkipCardsAvailableFromNpcInCombat { get; set; } = true;
     public int PlayerLevel { get; set; } = 100;
@@ -244,10 +246,14 @@ public static class TargetScheduler
 
             if (target.Tier == CombatAutomationTier.AutoDutyCandidate && target.IsUnlocked && target.AutoDutyHasPath)
             {
-                var canFastUnsync = options.PreferUnsyncDuties && target.AllowUndersized && options.PlayerLevel - target.RequiredLevel >= 10;
-                var bucket = canFastUnsync ? 1 : target.Kind == "Dungeon" ? 2 : 3;
-                var reason = canFastUnsync ? $"单人解限速刷 (Lv.{target.RequiredLevel})" : $"AutoDuty 路径就绪 ({target.Kind})";
-                candidates.Add((target, bucket, target.RequiredLevel, CollectionTrack.CombatDuty, reason));
+                var plan = DutyModeSelector.Resolve(target, options.DutySupportMinLevel, options.PreferTrustOverSupport);
+                if (!plan.CanAutoRun)
+                    continue;
+
+                var bucket = plan.Mode == DutyRunMode.Unsync ? 1
+                    : plan.Mode is DutyRunMode.Support or DutyRunMode.Trust ? 2
+                    : 3;
+                candidates.Add((target, bucket, target.RequiredLevel, CollectionTrack.CombatDuty, plan.Reason));
             }
         }
 

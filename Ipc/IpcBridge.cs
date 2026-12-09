@@ -491,19 +491,52 @@ public sealed class AutoDutyIpc(IDalamudPluginInterface pi, IPluginLog log)
     public bool IsLooping() => IsAvailable && TryFunc("AutoDuty.IsLooping", false);
     public bool IsStopped() => !IsAvailable || TryFunc("AutoDuty.IsStopped", true);
 
+    public string? GetConfig(string name)
+    {
+        if (!IsAvailable || string.IsNullOrWhiteSpace(name)) return null;
+        try { return pi.GetIpcSubscriber<string, string?>("AutoDuty.GetConfig").InvokeFunc(name); }
+        catch { return null; }
+    }
+
     public bool SetConfig(string name, string value)
     {
         if (!IsAvailable) return false;
         try
         {
-            pi.GetIpcSubscriber<string, string, object?>("AutoDuty.SetConfig").InvokeAction(name, value);
+            // AutoDuty V2 (0.0.0.403+) registers IPCProvider.SetConfig(string, object).
+            pi.GetIpcSubscriber<string, object, object?>("AutoDuty.SetConfig").InvokeAction(name, value);
             return true;
         }
-        catch (Exception ex)
+        catch
         {
-            log.Verbose(ex, "AutoDuty.SetConfig({Name}={Value}) failed", name, value);
-            return false;
+            try
+            {
+                pi.GetIpcSubscriber<string, string, object?>("AutoDuty.SetConfig").InvokeAction(name, value);
+                return true;
+            }
+            catch (Exception ex)
+            {
+                log.Warning(ex, "AutoDuty.SetConfig({Name}={Value}) failed", name, value);
+                return false;
+            }
         }
+    }
+
+    public (bool Ok, string VerifiedDetail) ApplyDutyMode(string dutyModeEnum, bool unsynced)
+    {
+        if (!IsAvailable || string.IsNullOrWhiteSpace(dutyModeEnum))
+            return (false, "AutoDuty 未就绪或模式无效");
+
+        var unsyncText = unsynced ? "True" : "False";
+        var isV2 = !string.IsNullOrEmpty(GetConfig("Meta.DutyModeEnum"));
+        var modeKey = isV2 ? "Meta.DutyModeEnum" : "DutyModeEnum";
+        var unsyncKey = isV2 ? "Meta.Unsynced" : "Unsynced";
+
+        var okMode = SetConfig(modeKey, dutyModeEnum);
+        var okUnsync = SetConfig(unsyncKey, unsyncText);
+        var readMode = GetConfig(modeKey) ?? dutyModeEnum;
+        var readUnsync = GetConfig(unsyncKey) ?? unsyncText;
+        return (okMode && okUnsync, $"{modeKey}={readMode}, {unsyncKey}={readUnsync}");
     }
 
     public bool Run(uint territoryTypeId, int loops = 1, bool bareMode = false)

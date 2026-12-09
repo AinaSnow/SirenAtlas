@@ -186,7 +186,9 @@ public sealed record CombatTargetRecord(
     bool AllowUndersized,
     bool IsUnlocked,
     bool AutoDutyHasPath,
-    NpcRewardCard[] Rewards)
+    NpcRewardCard[] Rewards,
+    bool SupportsDutySupport = false,
+    bool SupportsTrust = false)
 {
     public int MissingCardCount => Rewards.Count(r => !r.IsOwned);
     public bool HasMissingCards => MissingCardCount > 0;

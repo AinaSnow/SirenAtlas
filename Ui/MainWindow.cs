@@ -175,7 +175,12 @@ public sealed class MainWindow(
     {
         var npcMissingCards = catalog.Npcs.SelectMany(n => n.Rewards).Where(r => !r.IsOwned).Select(r => r.CardId).Distinct().Count();
         var combatMissingCards = catalog.CombatTargets.SelectMany(c => c.Rewards).Where(r => !r.IsOwned).Select(r => r.CardId).Distinct().Count();
-        var dutyReadyCount = catalog.CombatTargets.Count(c => c.HasMissingCards && c.Tier == CombatAutomationTier.AutoDutyCandidate && c.IsUnlocked && c.AutoDutyHasPath);
+        var dutyReadyCount = catalog.CombatTargets.Count(c =>
+            c.HasMissingCards
+            && c.Tier == CombatAutomationTier.AutoDutyCandidate
+            && c.IsUnlocked
+            && c.AutoDutyHasPath
+            && DutyModeSelector.Resolve(c, config.DutySupportMinLevel, config.PreferTrustOverSupport).CanAutoRun);
         var etMin = EorzeaTime.GetCurrentMinutesOfDay(DateTime.UtcNow);
         var opts = config.ToSchedulerOptions(state.PlayerLevel);
         var npcReadyCount = catalog.Npcs.Count(n => TargetScheduler.EvaluateNpc(n, etMin, opts, orchestrator.Fuses, state.CurrentTerritoryId) == NpcAvailability.Ready);
@@ -208,7 +213,19 @@ public sealed class MainWindow(
         }
         var v2 = config.IncludeBattlehall; if (ImGui.Checkbox("包含幻卡对局室 NPC", ref v2)) { config.IncludeBattlehall = v2; changed = true; }
         var v3 = config.IncludeMultiAreaRoutes; if (ImGui.Checkbox("包含室内多段路由（福尔唐府/多玛飞地/石之家/朱诺）", ref v3)) { config.IncludeMultiAreaRoutes = v3; changed = true; }
-        var v4 = config.PreferUnsyncDuties; if (ImGui.Checkbox("副本优先单人解限速刷（等级差 ≥ 10）", ref v4)) { config.PreferUnsyncDuties = v4; changed = true; }
+        var supportLv = config.DutySupportMinLevel;
+        ImGui.SetNextItemWidth(160);
+        if (ImGui.SliderInt("剧情辅助器/亲信战友启用等级（其余走解限）", ref supportLv, 50, 100, "Lv.%d 及以上"))
+        {
+            config.DutySupportMinLevel = supportLv;
+            changed = true;
+        }
+        var prefTrust = config.PreferTrustOverSupport;
+        if (ImGui.Checkbox("有亲信战友时优先亲信战友（默认走剧情辅助器，免练亲信等级）", ref prefTrust))
+        {
+            config.PreferTrustOverSupport = prefTrust;
+            changed = true;
+        }
         var v5 = config.IncludeFateDrops; if (ImGui.Checkbox("包含野外直掉 FATE 幻卡", ref v5)) { config.IncludeFateDrops = v5; changed = true; }
         var v6 = config.SkipCardsAvailableFromNpcInCombat; if (ImGui.Checkbox("战斗轨道跳过可由 NPC 掉落的重复卡", ref v6)) { config.SkipCardsAvailableFromNpcInCombat = v6; changed = true; }
 
@@ -369,6 +386,15 @@ public sealed class MainWindow(
         ImGui.SameLine();
         ImGui.TextDisabled($"补充库：{catalog.CombatSources.Data.CombatCardCount} 卡 / {catalog.CombatSources.Data.CombatSourceCount} 来源");
 
+        ImGui.TextDisabled($"当前策略：Lv.{config.DutySupportMinLevel}+ 有剧情辅助器/亲信战友的副本走{(config.PreferTrustOverSupport ? "亲信战友(优先)" : "剧情辅助器")}，其余可解限副本走解限");
+        ImGui.SameLine();
+        var prefTrustQuick = config.PreferTrustOverSupport;
+        if (ImGui.Checkbox("优先亲信战友##combatTab", ref prefTrustQuick))
+        {
+            config.PreferTrustOverSupport = prefTrustQuick;
+            pi.SavePluginConfig(config);
+        }
+
         if (!ImGui.BeginTable("CombatTable", 7, ImGuiTableFlags.Borders | ImGuiTableFlags.RowBg | ImGuiTableFlags.ScrollY | ImGuiTableFlags.Resizable))
             return;
 
@@ -377,7 +403,7 @@ public sealed class MainWindow(
         ImGui.TableSetupColumn("类型", ImGuiTableColumnFlags.WidthFixed, 75);
         ImGui.TableSetupColumn("等级", ImGuiTableColumnFlags.WidthFixed, 45);
         ImGui.TableSetupColumn("缺卡", ImGuiTableColumnFlags.WidthStretch);
-        ImGui.TableSetupColumn("AutoDuty 路径", ImGuiTableColumnFlags.WidthFixed, 95);
+        ImGui.TableSetupColumn("执行模式", ImGuiTableColumnFlags.WidthFixed, 105);
         ImGui.TableSetupColumn("状态", ImGuiTableColumnFlags.WidthFixed, 95);
         ImGui.TableSetupColumn("操作", ImGuiTableColumnFlags.WidthFixed, 110);
         ImGui.TableHeadersRow();
@@ -390,6 +416,14 @@ public sealed class MainWindow(
                 && !target.ZoneName.Contains(combatSearch, StringComparison.OrdinalIgnoreCase)
                 && !target.Rewards.Any(r => r.Name.Contains(combatSearch, StringComparison.OrdinalIgnoreCase)))
                 continue;
+
+            var dutyPlan = target.Tier == CombatAutomationTier.AutoDutyCandidate
+                ? DutyModeSelector.Resolve(target, config.DutySupportMinLevel, config.PreferTrustOverSupport)
+                : null;
+            var canAutoDuty = target.Tier == CombatAutomationTier.AutoDutyCandidate
+                && target.IsUnlocked
+                && target.AutoDutyHasPath
+                && dutyPlan is { CanAutoRun: true };
 
             ImGui.TableNextRow();
             ImGui.TableNextColumn(); ImGui.TextUnformatted(target.DisplayName);
@@ -405,21 +439,30 @@ public sealed class MainWindow(
             ImGui.TableNextColumn();
             var pathText = target.Tier == CombatAutomationTier.FateAuto ? "FATE 自动"
                 : target.Tier != CombatAutomationTier.AutoDutyCandidate ? "非副本"
-                : target.AutoDutyHasPath ? (target.AllowUndersized ? "有路径(可解限)" : "有路径")
-                : "无路径";
-            ImGui.TextUnformatted(pathText);
+                : !target.AutoDutyHasPath ? "无路径"
+                : dutyPlan!.DisplayLabel;
+            if (dutyPlan is { Mode: DutyRunMode.Support or DutyRunMode.Trust } && target.AutoDutyHasPath)
+                ImGui.TextColored(new Vector4(0.45f, 0.82f, 1f, 1f), pathText);
+            else if (dutyPlan is { Mode: DutyRunMode.Unsync } && target.AutoDutyHasPath)
+                ImGui.TextColored(new Vector4(0.35f, 0.9f, 0.45f, 1f), pathText);
+            else if (dutyPlan is { CanAutoRun: false } && target.AutoDutyHasPath)
+                ImGui.TextColored(new Vector4(0.95f, 0.55f, 0.35f, 1f), pathText);
+            else
+                ImGui.TextUnformatted(pathText);
+            if (dutyPlan != null && ImGui.IsItemHovered())
+                ImGui.SetTooltip(dutyPlan.Reason);
 
             ImGui.TableNextColumn();
             var st = !target.HasMissingCards ? "已完成"
                 : orchestrator.Fuses.IsSkipped(target.Key) ? "已跳过"
                 : !target.IsUnlocked ? "副本未解锁"
-                : (target.Tier == CombatAutomationTier.FateAuto || target.AutoDutyHasPath) ? "可自动"
+                : (target.Tier == CombatAutomationTier.FateAuto || canAutoDuty) ? "可自动"
                 : "需手动";
             ImGui.TextUnformatted(st);
 
             ImGui.TableNextColumn();
             ImGui.PushID(target.Key);
-            if (target.HasMissingCards && (target.Tier == CombatAutomationTier.FateAuto || (target.AutoDutyHasPath && target.IsUnlocked)))
+            if (target.HasMissingCards && (target.Tier == CombatAutomationTier.FateAuto || canAutoDuty))
             {
                 if (ImGui.SmallButton("单刷"))
                     orchestrator.StartSingleCombat(target);
@@ -874,14 +917,22 @@ public sealed class MainWindow(
         _ => true,
     };
 
-    private bool MatchesCombatFilter(CombatTargetRecord c) => combatFilter switch
+    private bool MatchesCombatFilter(CombatTargetRecord c)
     {
-        1 => c.HasMissingCards && c.IsUnlocked && (c.AutoDutyHasPath || c.Tier == CombatAutomationTier.FateAuto),
-        2 => c.Tier == CombatAutomationTier.FateAuto,
-        3 => c.HasMissingCards && !(c.IsUnlocked && (c.AutoDutyHasPath || c.Tier == CombatAutomationTier.FateAuto)),
-        4 => !c.HasMissingCards,
-        _ => true,
-    };
+        var canAuto = c.Tier == CombatAutomationTier.FateAuto
+            || (c.Tier == CombatAutomationTier.AutoDutyCandidate
+                && c.IsUnlocked
+                && c.AutoDutyHasPath
+                && DutyModeSelector.Resolve(c, config.DutySupportMinLevel, config.PreferTrustOverSupport).CanAutoRun);
+        return combatFilter switch
+        {
+            1 => c.HasMissingCards && canAuto,
+            2 => c.Tier == CombatAutomationTier.FateAuto,
+            3 => c.HasMissingCards && !canAuto,
+            4 => !c.HasMissingCards,
+            _ => true,
+        };
+    }
 
     private static string AccessLabel(NpcAccessKind kind) => kind switch
     {

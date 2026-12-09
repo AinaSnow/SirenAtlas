@@ -507,7 +507,13 @@ public sealed class Orchestrator : IDisposable
                 FuseAndAdvance(target.TargetKey, "AutoDuty 无此副本路径");
                 return;
             }
-            EnterPhase(OrchestratorPhase.RunningDuty, $"准备由 AutoDuty 运行 {duty.DisplayName}");
+            var dutyPlan = DutyModeSelector.Resolve(duty, config.DutySupportMinLevel, config.PreferTrustOverSupport);
+            if (!dutyPlan.CanAutoRun)
+            {
+                FuseAndAdvance(target.TargetKey, dutyPlan.Reason);
+                return;
+            }
+            EnterPhase(OrchestratorPhase.RunningDuty, $"准备由 AutoDuty [{dutyPlan.DisplayLabel}] 运行 {duty.DisplayName}");
             return;
         }
 
@@ -2122,15 +2128,24 @@ public sealed class Orchestrator : IDisposable
         if (!dutyRunIssued)
         {
             if (state.IsBoundByDuty || state.IsTransitioningOrBusy) { Throttle(800); return; }
-            var useUnsync = config.PreferUnsyncDuties && duty.AllowUndersized && state.PlayerLevel - duty.RequiredLevel >= 10;
-            ipc.AutoDuty.SetConfig("Unsynced", useUnsync ? "True" : "False");
+            var plan = DutyModeSelector.Resolve(duty, config.DutySupportMinLevel, config.PreferTrustOverSupport);
+            if (!plan.CanAutoRun)
+            {
+                FuseAndAdvance(duty.Key, plan.Reason);
+                return;
+            }
+
+            var (cfgOk, cfgDetail) = ipc.AutoDuty.ApplyDutyMode(plan.AutoDutyModeEnum, plan.Unsynced);
+            if (!cfgOk)
+                logger.Warn("Duty", $"AutoDuty 模式配置写入异常（{cfgDetail}），仍尝试启动 {duty.DisplayName}");
+
             if (!ipc.AutoDuty.Run(duty.TerritoryTypeId, Math.Clamp(config.MaxDutyLoopsPerTarget, 1, 99), false))
             {
                 FuseAndAdvance(duty.Key, "AutoDuty.Run 启动失败");
                 return;
             }
             dutyRunIssued = true;
-            logger.Info("Duty", $"已启动 AutoDuty 刷本：{duty.DisplayName} (Terr={duty.TerritoryTypeId}, 解限={useUnsync}, 上限={config.MaxDutyLoopsPerTarget})");
+            logger.Info("Duty", $"已启动 AutoDuty 刷本：{duty.DisplayName} (Terr={duty.TerritoryTypeId}, 策略={plan.DisplayLabel}, {cfgDetail}, 上限={config.MaxDutyLoopsPerTarget})");
             Throttle(3000);
             return;
         }

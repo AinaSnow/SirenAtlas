@@ -441,4 +441,49 @@ var stalled = PackOpenerPolicy.Evaluate(null, bagPacks, 0, PackOpenStopMode.Open
 Check("PackOpenerPolicy triggers stall fuse after consecutive failed consumes",
     stalled.Action == PackOpenActionKind.StopBlocked);
 
+// 14. DutyModeSelector: Lv.80+ Support/Trust vs Unsync for all others
+CombatTargetRecord MakeDuty(string kind, byte lv, bool unsync, bool support, bool trust) => new(
+    $"duty:{kind}:{lv}", kind, CombatAutomationTier.AutoDutyCandidate, 1, 100, [], $"{kind}{lv}", "Zone",
+    lv, unsync, IsUnlocked: true, AutoDutyHasPath: true, [new NpcRewardCard(1, 1, "C", false, false)],
+    SupportsDutySupport: support, SupportsTrust: trust);
+
+var lv80Dungeon = MakeDuty("Dungeon", 80, unsync: true, support: true, trust: true);
+var p80Default = DutyModeSelector.Resolve(lv80Dungeon, supportMinLevel: 80, preferTrustOverSupport: false);
+Check("Lv.80+ dungeon with Support/Trust defaults to Duty Support (Unsynced=false)",
+    p80Default.CanAutoRun && p80Default.Mode == DutyRunMode.Support && p80Default.AutoDutyModeEnum == "Support" && !p80Default.Unsynced);
+
+var p80Trust = DutyModeSelector.Resolve(lv80Dungeon, supportMinLevel: 80, preferTrustOverSupport: true);
+Check("Lv.80+ dungeon uses Trust when PreferTrustOverSupport is enabled",
+    p80Trust.CanAutoRun && p80Trust.Mode == DutyRunMode.Trust && p80Trust.AutoDutyModeEnum == "Trust" && !p80Trust.Unsynced);
+
+var lv89TrialSupport = MakeDuty("Trial", 89, unsync: true, support: true, trust: false);
+var p89Trial = DutyModeSelector.Resolve(lv89TrialSupport, supportMinLevel: 80, preferTrustOverSupport: true);
+Check("Lv.89 Support-only trial (Hydaelyn) falls back to Support even when Trust is preferred",
+    p89Trial.CanAutoRun && p89Trial.Mode == DutyRunMode.Support && p89Trial.AutoDutyModeEnum == "Support" && !p89Trial.Unsynced);
+
+var lv79Dungeon = MakeDuty("Dungeon", 79, unsync: true, support: true, trust: true);
+var p79Dungeon = DutyModeSelector.Resolve(lv79Dungeon, supportMinLevel: 80, preferTrustOverSupport: true);
+Check("Below-Lv.80 dungeon (Lv.79 Mt. Gulg) runs Unsynced (Regular) despite having Support/Trust",
+    p79Dungeon.CanAutoRun && p79Dungeon.Mode == DutyRunMode.Unsync && p79Dungeon.AutoDutyModeEnum == "Regular" && p79Dungeon.Unsynced);
+
+var lv80TrialNoSupport = MakeDuty("Trial", 80, unsync: true, support: false, trust: false);
+var p80Trial = DutyModeSelector.Resolve(lv80TrialNoSupport, supportMinLevel: 80, preferTrustOverSupport: false);
+Check("Lv.80 trial without Support/Trust runs Unsynced with Trial mode",
+    p80Trial.CanAutoRun && p80Trial.Mode == DutyRunMode.Unsync && p80Trial.AutoDutyModeEnum == "Trial" && p80Trial.Unsynced);
+
+var lv90RaidNoSupport = MakeDuty("Raid", 90, unsync: true, support: false, trust: false);
+var p90Raid = DutyModeSelector.Resolve(lv90RaidNoSupport, supportMinLevel: 80, preferTrustOverSupport: false);
+Check("Lv.90 raid without Support/Trust runs Unsynced with Raid mode",
+    p90Raid.CanAutoRun && p90Raid.Mode == DutyRunMode.Unsync && p90Raid.AutoDutyModeEnum == "Raid" && p90Raid.Unsynced);
+
+var lv100RaidNoSolo = MakeDuty("Raid", 100, unsync: false, support: false, trust: false);
+var p100Raid = DutyModeSelector.Resolve(lv100RaidNoSolo, supportMinLevel: 80, preferTrustOverSupport: false);
+Check("Lv.100 raid with neither Support/Trust nor Unsync is blocked from auto-queueing live DF",
+    !p100Raid.CanAutoRun);
+
+var lv90Variant = MakeDuty("Variant", 90, unsync: true, support: false, trust: false);
+var pVariant = DutyModeSelector.Resolve(lv90Variant, supportMinLevel: 80, preferTrustOverSupport: false);
+Check("Variant dungeon resolves to AutoDuty Variant mode",
+    pVariant.CanAutoRun && pVariant.AutoDutyModeEnum == "Variant" && !pVariant.Unsynced);
+
 Console.WriteLine($"{passed} offline checks passed.");

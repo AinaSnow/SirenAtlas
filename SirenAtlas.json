@@ -2,7 +2,7 @@
   "Author": "AinaSnow",
   "Name": "Siren Atlas · 幻卡全图鉴编排器",
   "InternalName": "SirenAtlas",
-  "AssemblyVersion": "0.1.16.0",
+  "AssemblyVersion": "0.1.17.0",
   "DalamudApiLevel": 15,
   "ApplicableVersion": "any",
   "LoadRequiredState": 0,
