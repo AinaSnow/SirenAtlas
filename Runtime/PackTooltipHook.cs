@@ -230,7 +230,8 @@ public sealed unsafe class PackTooltipHook : IDisposable
                 b.AddUiForeground("、", baseColor);
 
             var c = cards[i];
-            b.AddUiForeground($"{c.Name}(★{c.Stars})", baseColor);
+            var displayName = CardNumberHelper.FormatDisplay(c.CardNumber, c.Name);
+            b.AddUiForeground($"{displayName}(★{c.Stars})", baseColor);
             if (c.InInventory)
                 b.AddUiForeground("[包内]", ColorCompleteGreen);
         }

@@ -486,4 +486,23 @@ var pVariant = DutyModeSelector.Resolve(lv90Variant, supportMinLevel: 80, prefer
 Check("Variant dungeon resolves to AutoDuty Variant mode",
     pVariant.CanAutoRun && pVariant.AutoDutyModeEnum == "Variant" && !pVariant.Unsynced);
 
+// 15. Card number formatting (in-game No.X / Ex.X) & search matching
+Check("CardNumberHelper formats regular No.X and EX Ex.X numbers accurately",
+    CardNumberHelper.Format(1, 0) == "No.1"
+    && CardNumberHelper.Format(437, 0) == "No.437"
+    && CardNumberHelper.Format(1, 5) == "Ex.1"
+    && CardNumberHelper.Format(15, 5) == "Ex.15"
+    && CardNumberHelper.Format(0, 0) == "");
+Check("CardNumberHelper matches name, No.X, Ex.X, compact ex9/no134, and bare numeric queries",
+    CardNumberHelper.MatchesCardQuery("No.134", "ワウッケオン", "No.134")
+    && CardNumberHelper.MatchesCardQuery("no134", "ワウッケオン", "No.134")
+    && CardNumberHelper.MatchesCardQuery("134", "ワウッケオン", "No.134")
+    && CardNumberHelper.MatchesCardQuery("Ex.9", "ジタン・トライバル", "Ex.9")
+    && CardNumberHelper.MatchesCardQuery("ex9", "ジタン・トライバル", "Ex.9")
+    && CardNumberHelper.MatchesCardQuery("ジタン", "ジタン・トライバル", "Ex.9")
+    && !CardNumberHelper.MatchesCardQuery("Ex.10", "ジタン・トライバル", "Ex.9"));
+Check("PackTooltipFormatter includes card number prefix when present",
+    PackTooltipFormatter.FormatCardLabel(new(76, "ジタン・トライバル", 5, false, false, true, "Ex.9")) == "Ex.9 ジタン・トライバル(★5)"
+    && PackTooltipFormatter.FormatCardLabel(new(68, "ウォーリア・オブ・ライト", 5, false, true, true, "Ex.1")) == "Ex.1 ウォーリア・オブ・ライト(★5)[包内]");
+
 Console.WriteLine($"{passed} offline checks passed.");

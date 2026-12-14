@@ -6,7 +6,8 @@ public sealed record PackCardStatus(
     byte Stars,
     bool IsOwned,
     bool InInventory,
-    bool IsExclusive);
+    bool IsExclusive,
+    string CardNumber = "");
 
 public sealed record PackTooltipSummary(
     int TotalCount,
@@ -136,10 +137,13 @@ public static class PackTooltipFormatter
             : $"{Marker}缺 {summary.MissingCount}/{summary.TotalCount} 张（无独占缺卡）：";
     }
 
-    public static string FormatCardLabel(PackCardStatus card) =>
-        card.InInventory
-            ? $"{card.Name}(★{card.Stars})[包内]"
-            : $"{card.Name}(★{card.Stars})";
+    public static string FormatCardLabel(PackCardStatus card)
+    {
+        var label = CardNumberHelper.FormatDisplay(card.CardNumber, card.Name);
+        return card.InInventory
+            ? $"{label}(★{card.Stars})[包内]"
+            : $"{label}(★{card.Stars})";
+    }
 
     private static int CompareMissing(PackCardStatus a, PackCardStatus b)
     {

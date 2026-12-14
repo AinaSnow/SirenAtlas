@@ -280,7 +280,7 @@ public sealed class MainWindow(
     private void DrawNpcTab()
     {
         ImGui.SetNextItemWidth(220);
-        ImGui.InputText("搜索 NPC / 区域 / 卡名##npc", ref npcSearch, 64);
+        ImGui.InputText("搜索 NPC / 区域 / 卡名 / 编号##npc", ref npcSearch, 64);
         ImGui.SameLine();
         ImGui.SetNextItemWidth(160);
         ImGui.Combo("筛选##npc", ref npcFilter, "全部\0缺卡且当前可打\0限时等待\0前置未解锁\0特殊区域/对局室\0已完成\0");
@@ -315,7 +315,7 @@ public sealed class MainWindow(
             if (!string.IsNullOrWhiteSpace(npcSearch)
                 && !npc.Name.Contains(npcSearch, StringComparison.OrdinalIgnoreCase)
                 && !npc.PlaceName.Contains(npcSearch, StringComparison.OrdinalIgnoreCase)
-                && !npc.Rewards.Any(r => r.Name.Contains(npcSearch, StringComparison.OrdinalIgnoreCase)))
+                && !npc.Rewards.Any(r => CardNumberHelper.MatchesCardQuery(npcSearch, r.Name, r.CardNumber)))
                 continue;
 
             ImGui.TableNextRow();
@@ -335,7 +335,7 @@ public sealed class MainWindow(
 
             ImGui.TableNextColumn();
             var missingText = npc.HasMissingCards
-                ? string.Join("、", npc.Rewards.Where(r => !r.IsOwned).Select(r => r.InInventory ? $"{r.Name}[包内]" : r.Name))
+                ? string.Join("、", npc.Rewards.Where(r => !r.IsOwned).Select(FormatRewardLabel))
                 : "已全收";
             ImGui.TextWrapped(missingText);
 
@@ -379,7 +379,7 @@ public sealed class MainWindow(
     private void DrawCombatTab()
     {
         ImGui.SetNextItemWidth(220);
-        ImGui.InputText("搜索副本 / FATE / 卡名##combat", ref combatSearch, 64);
+        ImGui.InputText("搜索副本 / FATE / 卡名 / 编号##combat", ref combatSearch, 64);
         ImGui.SameLine();
         ImGui.SetNextItemWidth(180);
         ImGui.Combo("筛选##combat", ref combatFilter, "全部\0缺卡且可自动刷\0野外 FATE 直掉\0缺卡需手动/无路径\0已完成\0");
@@ -414,7 +414,7 @@ public sealed class MainWindow(
             if (!string.IsNullOrWhiteSpace(combatSearch)
                 && !target.DisplayName.Contains(combatSearch, StringComparison.OrdinalIgnoreCase)
                 && !target.ZoneName.Contains(combatSearch, StringComparison.OrdinalIgnoreCase)
-                && !target.Rewards.Any(r => r.Name.Contains(combatSearch, StringComparison.OrdinalIgnoreCase)))
+                && !target.Rewards.Any(r => CardNumberHelper.MatchesCardQuery(combatSearch, r.Name, r.CardNumber)))
                 continue;
 
             var dutyPlan = target.Tier == CombatAutomationTier.AutoDutyCandidate
@@ -432,7 +432,7 @@ public sealed class MainWindow(
 
             ImGui.TableNextColumn();
             var missing = target.HasMissingCards
-                ? string.Join("、", target.Rewards.Where(r => !r.IsOwned).Select(r => r.InInventory ? $"{r.Name}[包内]" : r.Name))
+                ? string.Join("、", target.Rewards.Where(r => !r.IsOwned).Select(FormatRewardLabel))
                 : "已全收";
             ImGui.TextWrapped(missing);
 
@@ -490,7 +490,7 @@ public sealed class MainWindow(
         ImGui.Separator();
 
         ImGui.SetNextItemWidth(220);
-        ImGui.InputText("搜索卡名 / NPC / 区域 / 货币##shop", ref shopSearch, 64);
+        ImGui.InputText("搜索卡名 / 编号 / NPC / 区域 / 货币##shop", ref shopSearch, 64);
         ImGui.SameLine();
         ImGui.SetNextItemWidth(220);
         ImGui.Combo(
@@ -519,7 +519,7 @@ public sealed class MainWindow(
             if (!ShopCatalogRules.MatchesShopFilter(item, shopFilter)) continue;
             if (selectedCategory != null && !string.Equals(item.CategoryLabel, selectedCategory, StringComparison.Ordinal)) continue;
             if (!string.IsNullOrWhiteSpace(shopSearch)
-                && !item.CardName.Contains(shopSearch, StringComparison.OrdinalIgnoreCase)
+                && !CardNumberHelper.MatchesCardQuery(shopSearch, item.CardName, item.CardNumber)
                 && !item.NpcName.Contains(shopSearch, StringComparison.OrdinalIgnoreCase)
                 && !item.PlaceName.Contains(shopSearch, StringComparison.OrdinalIgnoreCase)
                 && !item.CategoryLabel.Contains(shopSearch, StringComparison.OrdinalIgnoreCase)
@@ -545,7 +545,7 @@ public sealed class MainWindow(
             return;
 
         ImGui.TableSetupScrollFreeze(0, 1);
-        ImGui.TableSetupColumn("卡牌", ImGuiTableColumnFlags.WidthFixed, 175);
+        ImGui.TableSetupColumn("卡牌", ImGuiTableColumnFlags.WidthFixed, 215);
         ImGui.TableSetupColumn("来源", ImGuiTableColumnFlags.WidthFixed, 85);
         ImGui.TableSetupColumn("价格 / 卡包", ImGuiTableColumnFlags.WidthStretch);
         ImGui.TableSetupColumn("兑换 NPC", ImGuiTableColumnFlags.WidthFixed, 135);
@@ -558,11 +558,12 @@ public sealed class MainWindow(
         {
             ImGui.TableNextRow();
 
-            // 1. Card name + star + [包内]
+            // 1. Card number + name + star + [包内]
             ImGui.TableNextColumn();
+            var displayCardName = CardNumberHelper.FormatDisplay(item.CardNumber, item.CardName);
             var cardLabel = item.InInventory && !item.IsOwned
-                ? $"{item.CardName} (★{item.Stars}) [包内]"
-                : $"{item.CardName} (★{item.Stars})";
+                ? $"{displayCardName} (★{item.Stars}) [包内]"
+                : $"{displayCardName} (★{item.Stars})";
             if (item.IsOwned)
                 ImGui.TextDisabled(cardLabel);
             else if (item.InInventory)
@@ -570,7 +571,10 @@ public sealed class MainWindow(
             else
                 ImGui.TextUnformatted(cardLabel);
             if (ImGui.IsItemHovered())
-                ImGui.SetTooltip($"卡牌 #{item.CardId} · {item.Stars}★" + (item.InInventory && !item.IsOwned ? "\n已在背包中，点击使用即可登记图鉴" : ""));
+            {
+                var numInfo = string.IsNullOrEmpty(item.CardNumber) ? $"卡牌 #{item.CardId}" : $"{item.CardNumber}（内部 ID #{item.CardId}）";
+                ImGui.SetTooltip($"{numInfo} · {item.Stars}★" + (item.InInventory && !item.IsOwned ? "\n已在背包中，点击使用即可登记图鉴" : ""));
+            }
 
             // 2. Category
             ImGui.TableNextColumn();
@@ -709,7 +713,7 @@ public sealed class MainWindow(
             var entries = byPack.GetValueOrDefault(pack.PackItemId);
             var statuses = entries == null
                 ? []
-                : entries.Select(e => new PackCardStatus(e.CardId, e.CardName, e.Stars, e.IsOwned, e.InInventory, e.IsPackExclusive)).ToArray();
+                : entries.Select(e => new PackCardStatus(e.CardId, e.CardName, e.Stars, e.IsOwned, e.InInventory, e.IsPackExclusive, e.CardNumber)).ToArray();
             var summary = PackTooltipFormatter.Summarize(statuses);
 
             var statusText = summary.MissingCount == 0
@@ -932,6 +936,12 @@ public sealed class MainWindow(
             4 => !c.HasMissingCards,
             _ => true,
         };
+    }
+
+    private static string FormatRewardLabel(NpcRewardCard r)
+    {
+        var label = CardNumberHelper.FormatDisplay(r.CardNumber, r.Name);
+        return r.InInventory ? $"{label}[包内]" : label;
     }
 
     private static string AccessLabel(NpcAccessKind kind) => kind switch

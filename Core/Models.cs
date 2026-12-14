@@ -54,6 +54,35 @@ public enum DutyRunMode
     Trust,
 }
 
+public static class CardNumberHelper
+{
+    public static string Format(ushort order, byte uiPriority)
+    {
+        if (order == 0) return "";
+        return uiPriority > 0 ? $"Ex.{order}" : $"No.{order}";
+    }
+
+    public static string FormatDisplay(string? cardNumber, string cardName) =>
+        string.IsNullOrEmpty(cardNumber) ? cardName : $"{cardNumber} {cardName}";
+
+    public static bool MatchesCardQuery(string query, string cardName, string? cardNumber)
+    {
+        if (string.IsNullOrWhiteSpace(query)) return true;
+        var q = query.Trim();
+        if (cardName.Contains(q, StringComparison.OrdinalIgnoreCase))
+            return true;
+        if (string.IsNullOrEmpty(cardNumber))
+            return false;
+        if (cardNumber.Contains(q, StringComparison.OrdinalIgnoreCase))
+            return true;
+
+        // Also match dot-stripped queries such as "ex9" -> "Ex.9" or "no134" -> "No.134".
+        var compactNumber = cardNumber.Replace(".", "", StringComparison.Ordinal);
+        var compactQuery = q.Replace(".", "", StringComparison.Ordinal).Replace("#", "", StringComparison.Ordinal);
+        return compactQuery.Length > 0 && compactNumber.Contains(compactQuery, StringComparison.OrdinalIgnoreCase);
+    }
+}
+
 public sealed record CardEntry(
     int CardId,
     uint ItemId,
@@ -66,9 +95,12 @@ public sealed record CardEntry(
     byte Left,
     ushort SaleValue,
     bool IsOwned,
-    bool InInventory);
+    bool InInventory,
+    ushort Order = 0,
+    byte UiPriority = 0,
+    string CardNumber = "");
 
-public sealed record NpcRewardCard(int CardId, uint ItemId, string Name, bool IsOwned, bool InInventory);
+public sealed record NpcRewardCard(int CardId, uint ItemId, string Name, bool IsOwned, bool InInventory, string CardNumber = "");
 
 public sealed record NpcPhaseLocation(
     uint ENpcDataId,
@@ -294,7 +326,8 @@ public sealed record ShopCardRecord(
     bool IsQuestUnlocked,
     bool IsUnlockLinkUnlocked,
     bool? IsAchievementUnlocked,
-    uint PackItemId = 0)
+    uint PackItemId = 0,
+    string CardNumber = "")
 {
     public bool IsUnlocked => IsQuestUnlocked && IsUnlockLinkUnlocked && (IsAchievementUnlocked ?? true);
     public bool CanAfford => Costs.Length > 0 && Costs.All(c => c.CanAfford);

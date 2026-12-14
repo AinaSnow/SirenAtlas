@@ -100,7 +100,7 @@ public sealed class AtlasCatalog
                 continue;
             var owned = state.IsCardOwned(cardId);
             var inBag = !owned && sc.ItemId != 0 && inventoryItems.Contains(sc.ItemId);
-            list.Add(new PackCardStatus(sc.CardId, sc.Name, sc.Stars, owned, inBag, isExclusive));
+            list.Add(new PackCardStatus(sc.CardId, sc.Name, sc.Stars, owned, inBag, isExclusive, sc.CardNumber));
         }
         return list.ToArray();
     }
@@ -125,7 +125,8 @@ public sealed class AtlasCatalog
             var inBag = sc.ItemId != 0 && invItems.Contains(sc.ItemId);
             var entry = new CardEntry(
                 sc.CardId, sc.ItemId, sc.Name, sc.Stars, sc.CardTypeId,
-                sc.Top, sc.Right, sc.Bottom, sc.Left, sc.SaleValue, isOwned, inBag);
+                sc.Top, sc.Right, sc.Bottom, sc.Left, sc.SaleValue, isOwned, inBag,
+                sc.Order, sc.UiPriority, sc.CardNumber);
             cardList.Add(entry);
             cardMap[sc.CardId] = entry;
         }
@@ -141,7 +142,7 @@ public sealed class AtlasCatalog
                 .Select(cid =>
                 {
                     var ce = cardMap[cid];
-                    return new NpcRewardCard(ce.CardId, ce.ItemId, ce.Name, ce.IsOwned, ce.InInventory);
+                    return new NpcRewardCard(ce.CardId, ce.ItemId, ce.Name, ce.IsOwned, ce.InInventory, ce.CardNumber);
                 })
                 .ToArray();
 
@@ -197,7 +198,7 @@ public sealed class AtlasCatalog
                 .Select(cid =>
                 {
                     var ce = cardMap[cid];
-                    return new NpcRewardCard(ce.CardId, ce.ItemId, ce.Name, ce.IsOwned, ce.InInventory);
+                    return new NpcRewardCard(ce.CardId, ce.ItemId, ce.Name, ce.IsOwned, ce.InInventory, ce.CardNumber);
                 })
                 .ToArray();
 
@@ -281,7 +282,8 @@ public sealed class AtlasCatalog
                 questUnlocked,
                 linkUnlocked,
                 achUnlocked,
-                sc.PackItemId));
+                sc.PackItemId,
+                ce.CardNumber));
         }
         ShopCards = shopList;
         LastRefreshUtc = DateTime.UtcNow;
@@ -432,7 +434,10 @@ public sealed class AtlasCatalog
                         res.Right,
                         res.Bottom,
                         res.Left,
-                        res.SaleValue);
+                        res.SaleValue,
+                        res.Order,
+                        res.UIPriority,
+                        CardNumberHelper.Format(res.Order, res.UIPriority));
                 }
             }
 
@@ -729,7 +734,8 @@ public sealed class AtlasCatalog
 
     private sealed record StaticCard(
         int CardId, uint ItemId, string Name, byte Stars, byte CardTypeId,
-        byte Top, byte Right, byte Bottom, byte Left, ushort SaleValue);
+        byte Top, byte Right, byte Bottom, byte Left, ushort SaleValue,
+        ushort Order, byte UiPriority, string CardNumber);
 
     private sealed record StaticNpc(
         uint TriadRowId, uint ENpcDataId, string Name,
