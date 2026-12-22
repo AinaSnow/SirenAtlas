@@ -505,4 +505,94 @@ Check("PackTooltipFormatter includes card number prefix when present",
     PackTooltipFormatter.FormatCardLabel(new(76, "ジタン・トライバル", 5, false, false, true, "Ex.9")) == "Ex.9 ジタン・トライバル(★5)"
     && PackTooltipFormatter.FormatCardLabel(new(68, "ウォーリア・オブ・ライト", 5, false, true, true, "Ex.1")) == "Ex.1 ウォーリア・オブ・ライト(★5)[包内]");
 
+// 16. 1-312 mount achievement collection rules & TargetCardIds scheduler scoping
+Check("MountCollectionRules includes No.1..No.312 and excludes No.313+ and Ex.X",
+    MountCollectionRules.IsMountAchievementCard(1, 0)
+    && MountCollectionRules.IsMountAchievementCard(312, 0)
+    && !MountCollectionRules.IsMountAchievementCard(313, 0)
+    && !MountCollectionRules.IsMountAchievementCard(1, 5)
+    && !MountCollectionRules.IsMountAchievementCard(0, 0));
+
+var mCardStarter = new CardEntry(1, 10001, "Dodo", 1, 0, 4, 2, 3, 4, 100, IsOwned: true, InInventory: false, Order: 1, UiPriority: 0, CardNumber: "No.1");
+var mCardNpc = new CardEntry(10, 10010, "NpcCard", 2, 0, 5, 5, 5, 5, 200, IsOwned: false, InInventory: false, Order: 10, UiPriority: 0, CardNumber: "No.10");
+var mCardDuty = new CardEntry(20, 10020, "DutyCard", 3, 0, 6, 6, 6, 6, 300, IsOwned: false, InInventory: false, Order: 20, UiPriority: 0, CardNumber: "No.20");
+var mCardAch = new CardEntry(95, 10095, "Haurchefant", 4, 0, 7, 8, 8, 2, 800, IsOwned: false, InInventory: false, Order: 82, UiPriority: 0, CardNumber: "No.82");
+var mCardPack = new CardEntry(171, 10171, "Vanguard", 2, 0, 5, 5, 5, 5, 200, IsOwned: false, InInventory: true, Order: 158, UiPriority: 0, CardNumber: "No.158");
+var mCard313 = new CardEntry(330, 10330, "PostEndwalkerCard", 4, 0, 8, 8, 8, 8, 800, IsOwned: false, InInventory: false, Order: 313, UiPriority: 0, CardNumber: "No.313");
+var mCardEx = new CardEntry(68, 10068, "WarriorOfLight", 5, 0, 9, 9, 9, 9, 1500, IsOwned: false, InInventory: false, Order: 1, UiPriority: 5, CardNumber: "Ex.1");
+
+var mNpcBoth = new NpcRecord(
+    2293900, 1000100, "MixedNpc", 144, 196, "Gold Saucer", 0, 0, 0, true, 0, 0, false, [], [1, 2, 3, 4, 5],
+    [], false, 30,
+    [new NpcRewardCard(10, 10010, "NpcCard", false, false, "No.10"), new NpcRewardCard(330, 10330, "PostEndwalkerCard", false, false, "No.313")],
+    NpcAccessKind.Direct, null, true, false, 0, false);
+var mNpcOnly313 = MakeNpc(2293901, "Only313Npc", 144, 330);
+var mDuty20 = new CombatTargetRecord("cfc:20", "Dungeon", CombatAutomationTier.AutoDutyCandidate, 20, 200, [], "Sastasha", "Zone",
+    50, AllowUndersized: true, IsUnlocked: true, AutoDutyHasPath: true, [new NpcRewardCard(20, 10020, "DutyCard", false, false, "No.20")]);
+var mDutyOnly313 = new CombatTargetRecord("cfc:313", "Dungeon", CombatAutomationTier.AutoDutyCandidate, 313, 313, [], "DawntrailDungeon", "Zone",
+    100, AllowUndersized: false, IsUnlocked: true, AutoDutyHasPath: true, [new NpcRewardCard(330, 10330, "PostEndwalkerCard", false, false, "No.313")], SupportsDutySupport: true);
+var mPackShop = new ShopCardRecord(
+    "pack:17702:171", 171, 10171, "Vanguard", 2, IsOwned: false, InInventory: true,
+    ShopAcquisitionKind.CardPack, "MGP 卡包", 1769545, "帝国幻卡包", IsPackExclusive: true,
+    [new ShopCostItem(29, "MGP", 2160, 50000)], 1010479, "Card Trader", 144, 196, "Gold Saucer",
+    0, 0, 0, true, NpcAccessKind.Direct, null, [], 0, 0, "", true, true, true, 17702, "No.158");
+var mAchSources = new Dictionary<int, CardAchievementSource>
+{
+    [95] = new(1373, "Triple Team III", "Defeat 41 unique NPCs", false),
+};
+
+var mountFuses = new FuseTracker();
+var mountOpts = new SchedulerOptions { Mode = CampaignMode.NpcThenCombat, EnableQuestionableUnlock = true, PlayerLevel = 100 };
+var mountSummary = MountCollectionRules.BuildSummary(
+    [mCardEx, mCard313, mCardPack, mCardAch, mCardDuty, mCardNpc, mCardStarter],
+    [mNpcBoth, mNpcOnly313],
+    [mDuty20, mDutyOnly313],
+    [mPackShop],
+    mAchSources,
+    new HashSet<int> { 1 },
+    10 * 60,
+    mountOpts,
+    mountFuses,
+    144);
+
+Check("MountCollectionRules filters strictly to 1-312 and sorts by Order",
+    mountSummary.Total == 5
+    && mountSummary.Owned == 1
+    && mountSummary.Missing == 4
+    && mountSummary.InBagUnregistered == 1
+    && mountSummary.Items.Select(i => (int)i.Card.Order).SequenceEqual([1, 10, 20, 82, 158]));
+Check("MountCollectionRules categorizes auto-farm, pack, and achievement breakdown accurately",
+    mountSummary.AutoFarmMissing == 2
+    && mountSummary.NpcMissing == 1
+    && mountSummary.CombatAutoMissing == 1
+    && mountSummary.PackMissing == 1
+    && mountSummary.AchievementMissing == 1);
+Check("MountCollectionRules search matches card number, NPC name, and achievement name",
+    MountCollectionRules.MatchesSearch(mountSummary.Items[3], "No.82")
+    && MountCollectionRules.MatchesSearch(mountSummary.Items[3], "Triple Team")
+    && MountCollectionRules.MatchesSearch(mountSummary.Items[1], "MixedNpc")
+    && !MountCollectionRules.MatchesSearch(mountSummary.Items[1], "Triple Team"));
+
+var scopedCardIds = new HashSet<int> { 1, 10, 20, 95, 171 };
+var scopedOpts = new SchedulerOptions
+{
+    Mode = CampaignMode.NpcThenCombat,
+    EnableQuestionableUnlock = true,
+    PlayerLevel = 100,
+    TargetCardIds = scopedCardIds,
+};
+Check("TargetScheduler marks NPC with only non-1-312 cards as Completed in 1-312 scope",
+    TargetScheduler.EvaluateNpc(mNpcOnly313, 10 * 60, scopedOpts, mountFuses, 144) == NpcAvailability.Completed);
+var scopedPick1 = TargetScheduler.SelectNext([mNpcOnly313, mNpcBoth], [mDutyOnly313, mDuty20], 144, 10 * 60, scopedOpts, mountFuses);
+Check("TargetScheduler selects NPC with missing 1-312 card under 1-312 scope",
+    scopedPick1?.Npc?.TriadRowId == 2293900);
+mountFuses.MarkSkipped(TargetScheduler.NpcKey(2293900), "done");
+var scopedPick2 = TargetScheduler.SelectNext([mNpcOnly313, mNpcBoth], [mDutyOnly313, mDuty20], 144, 10 * 60, scopedOpts, mountFuses);
+Check("TargetScheduler selects 1-312 duty and skips 313+ duty under 1-312 scope",
+    scopedPick2?.Combat?.ContentFinderConditionId == 20);
+mountFuses.MarkSkipped("cfc:20", "done");
+var scopedPick3 = TargetScheduler.SelectNext([mNpcOnly313, mNpcBoth], [mDutyOnly313, mDuty20], 144, 10 * 60, scopedOpts, mountFuses);
+Check("TargetScheduler returns null when only 313+ targets remain in 1-312 scope",
+    scopedPick3 == null);
+
 Console.WriteLine($"{passed} offline checks passed.");

@@ -27,6 +27,9 @@ public sealed class AtlasCatalog
     private readonly List<StaticCombatTarget> staticCombats = [];
     private List<StaticShopCard> staticShopCards = [];
     private readonly Dictionary<uint, List<(int CardId, bool IsExclusive)>> staticPackEntries = [];
+    private readonly Dictionary<int, StaticCardAchievement> staticCardAchievements = [];
+    private readonly HashSet<int> staticStarterCardIds = [];
+    private readonly HashSet<int> staticMountCardIds = [];
     private readonly Dictionary<uint, string> questNames = [];
     private readonly Dictionary<uint, QuestNodeInfo> questGraph = [];
     private readonly Dictionary<string, string> localizedRuleToCanonical = new(StringComparer.OrdinalIgnoreCase);
@@ -37,9 +40,26 @@ public sealed class AtlasCatalog
     public IReadOnlyList<CombatTargetRecord> CombatTargets { get; private set; } = [];
     public IReadOnlyList<ShopCardRecord> ShopCards { get; private set; } = [];
     public IReadOnlyList<string> ShopCategories { get; private set; } = [];
+    public IReadOnlyDictionary<int, CardAchievementSource> CardAchievementSources { get; private set; } = new Dictionary<int, CardAchievementSource>();
+    public IReadOnlySet<int> StarterCardIds => staticStarterCardIds;
+    public IReadOnlySet<int> MountCardIds => staticMountCardIds;
     public DateTime LastRefreshUtc { get; private set; } = DateTime.MinValue;
     public int OwnedCardCount { get; private set; }
     public int TotalCardCount => staticCards.Count;
+    public int MountOwnedCardCount { get; private set; }
+    public int MountTotalCardCount => staticMountCardIds.Count;
+    public bool? IsMountAchievementComplete { get; private set; }
+    public bool IsMountQuestComplete { get; private set; }
+    public string MountAchievementName { get; private set; } = "纯正的幻卡迷";
+    public string MountAchievementDescription { get; private set; } = "收集 No.1 ～ No.312 全部幻卡";
+    public string MountRewardName { get; private set; } = "魔法幻卡";
+    public string MountQuestName { get; private set; } = "献给幻卡收藏家的礼物";
+    public string MountQuestNpcName { get; private set; } = "金碟游乐场接待员";
+    public string MountQuestPlaceName { get; private set; } = "金碟游乐场";
+    public uint MountQuestIssuerEnpcId { get; private set; } = MountCollectionRules.MountQuestIssuerEnpcId;
+    public uint MountQuestTerritoryId { get; private set; } = MountCollectionRules.MountQuestTerritoryId;
+    public uint MountQuestMapId { get; private set; } = MountCollectionRules.MountQuestMapId;
+    public Vector3 MountQuestPosition { get; private set; } = MountCollectionRules.MountQuestIssuerPos;
     public CombatSourceStore CombatSources => combatStore;
     public RouteStore Routes => routeStore;
 
@@ -118,10 +138,16 @@ public sealed class AtlasCatalog
         var cardList = new List<CardEntry>(staticCards.Count);
         var cardMap = new Dictionary<int, CardEntry>(staticCards.Count);
         var owned = 0;
+        var mountOwned = 0;
         foreach (var sc in staticCards.Values.OrderBy(c => c.CardId))
         {
             var isOwned = state.IsCardOwned(sc.CardId);
-            if (isOwned) owned++;
+            if (isOwned)
+            {
+                owned++;
+                if (staticMountCardIds.Contains(sc.CardId))
+                    mountOwned++;
+            }
             var inBag = sc.ItemId != 0 && invItems.Contains(sc.ItemId);
             var entry = new CardEntry(
                 sc.CardId, sc.ItemId, sc.Name, sc.Stars, sc.CardTypeId,
@@ -132,6 +158,7 @@ public sealed class AtlasCatalog
         }
         Cards = cardList;
         OwnedCardCount = owned;
+        MountOwnedCardCount = mountOwned;
 
         // 2. NPCs
         var npcList = new List<NpcRecord>(staticNpcs.Count);
@@ -286,6 +313,21 @@ public sealed class AtlasCatalog
                 ce.CardNumber));
         }
         ShopCards = shopList;
+
+        // 5. Achievement-rewarded cards & 1-312 mount achievement / quest status
+        var achSources = new Dictionary<int, CardAchievementSource>(staticCardAchievements.Count);
+        foreach (var (cid, sa) in staticCardAchievements)
+        {
+            achSources[cid] = new CardAchievementSource(
+                sa.AchievementId,
+                sa.Name,
+                sa.Description,
+                state.TryIsAchievementComplete(sa.AchievementId));
+        }
+        CardAchievementSources = achSources;
+        IsMountAchievementComplete = state.TryIsAchievementComplete(MountCollectionRules.MountAchievementId);
+        IsMountQuestComplete = state.IsQuestComplete(MountCollectionRules.MountQuestId);
+
         LastRefreshUtc = DateTime.UtcNow;
     }
 
@@ -438,6 +480,65 @@ public sealed class AtlasCatalog
                         res.Order,
                         res.UIPriority,
                         CardNumberHelper.Format(res.Order, res.UIPriority));
+
+                    if (res.AcquisitionType.RowId == 1)
+                        staticStarterCardIds.Add(cardId);
+                    if (MountCollectionRules.IsMountAchievementCard(res.Order, res.UIPriority))
+                        staticMountCardIds.Add(cardId);
+                }
+            }
+
+            // Achievement-rewarded cards & 1-312 mount achievement / reward quest metadata
+            if (data.GetExcelSheet<Achievement>() is { } achSheet)
+            {
+                foreach (var ach in achSheet)
+                {
+                    if (ach.RowId == 0) continue;
+                    if (ach.RowId == MountCollectionRules.MountAchievementId)
+                    {
+                        var achName = ach.Name.ToString().Trim();
+                        var achDesc = ach.Description.ToString().Trim();
+                        if (achName.Length > 0) MountAchievementName = achName;
+                        if (achDesc.Length > 0) MountAchievementDescription = achDesc;
+                    }
+                    if (ach.Item.RowId != 0 && itemIdToCardId.TryGetValue(ach.Item.RowId, out var cid))
+                    {
+                        staticCardAchievements.TryAdd(cid, new StaticCardAchievement(
+                            ach.RowId,
+                            ach.Name.ToString().Trim(),
+                            ach.Description.ToString().Trim()));
+                    }
+                }
+            }
+
+            if (data.GetExcelSheet<Mount>() is { } mountSheet
+                && mountSheet.TryGetRow(MountCollectionRules.MountId, out var mountRow))
+            {
+                var mountName = mountRow.Singular.ToString().Trim();
+                if (mountName.Length > 0) MountRewardName = mountName;
+            }
+
+            if (data.GetExcelSheet<Quest>() is { } mountQuestSheet
+                && mountQuestSheet.TryGetRow(MountCollectionRules.MountQuestId, out var mountQuest))
+            {
+                var qName = mountQuest.Name.ToString().Trim();
+                if (qName.Length > 0) MountQuestName = qName;
+
+                if (mountQuest.IssuerStart.RowId != 0)
+                {
+                    MountQuestIssuerEnpcId = mountQuest.IssuerStart.RowId;
+                    var npcName = enpcResForSat?.GetRowOrDefault(mountQuest.IssuerStart.RowId)?.Singular.ToString().Trim() ?? "";
+                    if (npcName.Length > 0) MountQuestNpcName = npcName;
+                }
+
+                if (mountQuest.IssuerLocation.RowId != 0
+                    && data.GetExcelSheet<Level>() is { } mountLevelSheet
+                    && mountLevelSheet.TryGetRow(mountQuest.IssuerLocation.RowId, out var lvRow)
+                    && lvRow.Territory.RowId != 0)
+                {
+                    MountQuestTerritoryId = lvRow.Territory.RowId;
+                    MountQuestMapId = lvRow.Map.RowId;
+                    MountQuestPosition = new Vector3(lvRow.X, lvRow.Y, lvRow.Z);
                 }
             }
 
@@ -447,6 +548,7 @@ public sealed class AtlasCatalog
             var enpcResSheet = data.GetExcelSheet<ENpcResident>();
             var territorySheet = data.GetExcelSheet<TerritoryType>();
             var levelSheet = data.GetExcelSheet<Level>();
+            MountQuestPlaceName = ResolveTerritoryPlaceName(territorySheet, MountQuestTerritoryId);
 
             if (triadSheet != null && enpcBaseSheet != null && enpcResSheet != null)
             {
@@ -736,6 +838,8 @@ public sealed class AtlasCatalog
         int CardId, uint ItemId, string Name, byte Stars, byte CardTypeId,
         byte Top, byte Right, byte Bottom, byte Left, ushort SaleValue,
         ushort Order, byte UiPriority, string CardNumber);
+
+    private sealed record StaticCardAchievement(uint AchievementId, string Name, string Description);
 
     private sealed record StaticNpc(
         uint TriadRowId, uint ENpcDataId, string Name,

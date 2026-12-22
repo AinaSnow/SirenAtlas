@@ -48,6 +48,7 @@ public sealed class Orchestrator : IDisposable
     public bool CampaignRunning { get; private set; }
     public bool SingleTargetOnly { get; private set; }
     public bool UnlockAllOnly { get; private set; }
+    public bool MountOnlyScope { get; private set; }
     public string StatusMessage { get; private set; } = "就绪";
 
     // Session metrics
@@ -150,18 +151,21 @@ public sealed class Orchestrator : IDisposable
             Fuses.MarkSkipped(k, "用户手动跳过");
     }
 
-    public void StartCampaign()
+    public void StartCampaign(bool mountOnlyScope = false)
     {
         if (!state.IsPlayerAvailable) { logger.Warn("Ctrl", "未登录角色，无法启动。"); return; }
         SyncManualSkips();
         CampaignRunning = true;
         SingleTargetOnly = false;
         UnlockAllOnly = false;
+        MountOnlyScope = mountOnlyScope;
         CurrentTarget = null;
-        EnterPhase(OrchestratorPhase.SelectingTarget, "启动全自动采集巡航");
+        EnterPhase(OrchestratorPhase.SelectingTarget, mountOnlyScope ? "启动 1-312 坐骑成就专项巡航" : "启动全自动采集巡航");
     }
 
-    public void StartUnlockAllQuests()
+    public void StartMountCampaign() => StartCampaign(mountOnlyScope: true);
+
+    public void StartUnlockAllQuests(bool mountOnlyScope = false)
     {
         if (!state.IsPlayerAvailable) { logger.Warn("Ctrl", "未登录角色，无法启动。"); return; }
         if (!ipc.Questionable.IsAvailable)
@@ -174,19 +178,23 @@ public sealed class Orchestrator : IDisposable
         CampaignRunning = true;
         SingleTargetOnly = false;
         UnlockAllOnly = true;
+        MountOnlyScope = mountOnlyScope;
         CurrentTarget = null;
         QuestsCompletedThisSession = 0;
         NpcsUnlockedThisSession = 0;
-        EnterPhase(OrchestratorPhase.SelectingTarget, "启动一键自动解锁全部未解锁前置任务");
+        EnterPhase(OrchestratorPhase.SelectingTarget, mountOnlyScope ? "启动一键解锁 1-312 坐骑成就缺卡 NPC 前置任务" : "启动一键自动解锁全部未解锁前置任务");
     }
 
-    public void StartSingleNpc(NpcRecord npc)
+    public void StartUnlockMountQuests() => StartUnlockAllQuests(mountOnlyScope: true);
+
+    public void StartSingleNpc(NpcRecord npc, bool mountOnlyScope = false)
     {
         if (!state.IsPlayerAvailable) { logger.Warn("Ctrl", "未登录角色，无法启动。"); return; }
         Fuses.ClearSkip(TargetScheduler.NpcKey(npc.TriadRowId));
         CampaignRunning = true;
         SingleTargetOnly = true;
         UnlockAllOnly = false;
+        MountOnlyScope = mountOnlyScope;
         BeginTarget(new ScheduledTarget(
             CollectionTrack.NpcDuel,
             TargetScheduler.NpcKey(npc.TriadRowId),
@@ -194,18 +202,63 @@ public sealed class Orchestrator : IDisposable
             npc.TerritoryTypeId,
             Npc: npc,
             NeedsQuestUnlock: !npc.IsUnlocked && config.EnableQuestionableUnlock && npc.IsQuestionableUnlockable,
-            Reason: "单目标手动启动"));
+            Reason: mountOnlyScope ? "1-312 成就单目标启动" : "单目标手动启动"));
     }
 
-    public void StartSingleCombat(CombatTargetRecord target)
+    public void StartSingleCombat(CombatTargetRecord target, bool mountOnlyScope = false)
     {
         if (!state.IsPlayerAvailable) { logger.Warn("Ctrl", "未登录角色，无法启动。"); return; }
         Fuses.ClearSkip(target.Key);
         CampaignRunning = true;
         SingleTargetOnly = true;
         UnlockAllOnly = false;
+        MountOnlyScope = mountOnlyScope;
         var track = target.Tier == CombatAutomationTier.FateAuto ? CollectionTrack.CombatFate : CollectionTrack.CombatDuty;
-        BeginTarget(new ScheduledTarget(track, target.Key, target.DisplayName, target.TerritoryTypeId, Combat: target, Reason: "单目标手动启动"));
+        BeginTarget(new ScheduledTarget(track, target.Key, target.DisplayName, target.TerritoryTypeId, Combat: target, Reason: mountOnlyScope ? "1-312 成就单目标启动" : "单目标手动启动"));
+    }
+
+    public void StartNavigateToMountQuestNpc()
+    {
+        if (!state.IsPlayerAvailable) { logger.Warn("Ctrl", "未登录角色，无法启动。"); return; }
+        var pos = catalog.MountQuestPosition;
+        var questNpc = new NpcRecord(
+            TriadRowId: 0,
+            ENpcDataId: catalog.MountQuestIssuerEnpcId,
+            Name: catalog.MountQuestNpcName,
+            TerritoryTypeId: catalog.MountQuestTerritoryId,
+            MapId: catalog.MountQuestMapId,
+            PlaceName: catalog.MountQuestPlaceName,
+            WorldX: pos.X,
+            WorldY: pos.Y,
+            WorldZ: pos.Z,
+            HasWorldPosition: true,
+            StartTimeRaw: 0,
+            EndTimeRaw: 0,
+            UsesRegionalRules: false,
+            FixedRules: [],
+            DeckCardIds: [],
+            RequiredQuestIds: [],
+            RequireAllQuests: false,
+            Fee: 0,
+            Rewards: [],
+            AccessKind: NpcAccessKind.Direct,
+            RouteId: null,
+            IsUnlocked: true,
+            IsQuestionableUnlockable: false,
+            NextUnlockQuestId: 0,
+            BeatenOnce: false);
+
+        CampaignRunning = true;
+        SingleTargetOnly = true;
+        UnlockAllOnly = false;
+        MountOnlyScope = false;
+        BeginTarget(new ScheduledTarget(
+            CollectionTrack.NpcShop,
+            $"quest:{MountCollectionRules.MountQuestId}",
+            $"{catalog.MountQuestNpcName}（{catalog.MountQuestName}）",
+            catalog.MountQuestTerritoryId,
+            Npc: questNpc,
+            Reason: "前往领取 1-312 坐骑成就任务"));
     }
 
     public void StartNavigateToShopNpc(ShopCardRecord shop)
@@ -254,6 +307,7 @@ public sealed class Orchestrator : IDisposable
         CampaignRunning = true;
         SingleTargetOnly = true;
         UnlockAllOnly = false;
+        MountOnlyScope = false;
         BeginTarget(new ScheduledTarget(
             CollectionTrack.NpcShop,
             shop.Key,
@@ -269,6 +323,7 @@ public sealed class Orchestrator : IDisposable
         CampaignRunning = false;
         SingleTargetOnly = false;
         UnlockAllOnly = false;
+        MountOnlyScope = false;
         CurrentTarget = null;
         ResetTravelAndRouteState();
         duelObservedActive = false;
@@ -359,6 +414,27 @@ public sealed class Orchestrator : IDisposable
         }
     }
 
+    private SchedulerOptions BuildActiveSchedulerOptions()
+    {
+        var opts = config.ToSchedulerOptions(state.PlayerLevel);
+        if (MountOnlyScope)
+            opts.TargetCardIds = catalog.MountCardIds;
+        return opts;
+    }
+
+    private bool AreTargetRewardsAccountedFor(NpcRewardCard[] rewards)
+    {
+        if (!MountOnlyScope)
+            return rewards.All(r => r.IsOwned || r.InInventory);
+        var scoped = rewards.Where(r => catalog.MountCardIds.Contains(r.CardId)).ToArray();
+        return scoped.Length > 0
+            ? scoped.All(r => r.IsOwned || r.InInventory)
+            : rewards.All(r => r.IsOwned || r.InInventory);
+    }
+
+    private int CountActiveMissingRewards(NpcRewardCard[] rewards) =>
+        TargetScheduler.CountTargetMissingCards(rewards, MountOnlyScope ? catalog.MountCardIds : null);
+
     private void TickSelectTarget()
     {
         if (UnlockAllOnly)
@@ -368,12 +444,13 @@ public sealed class Orchestrator : IDisposable
                 catalog.Npcs,
                 state.CurrentTerritoryId,
                 EorzeaTime.GetCurrentMinutesOfDay(DateTime.UtcNow),
-                config.ToSchedulerOptions(state.PlayerLevel),
+                BuildActiveSchedulerOptions(),
                 Fuses);
 
             if (nextUnlock == null)
             {
-                Stop($"一键前置解锁完成（共完成 {QuestsCompletedThisSession} 个任务，解锁 {NpcsUnlockedThisSession} 位 NPC）");
+                var scopePrefix = MountOnlyScope ? "1-312 成就" : "";
+                Stop($"{scopePrefix}一键前置解锁完成（共完成 {QuestsCompletedThisSession} 个任务，解锁 {NpcsUnlockedThisSession} 位 NPC）");
                 return;
             }
 
@@ -400,13 +477,15 @@ public sealed class Orchestrator : IDisposable
             catalog.CombatTargets,
             state.CurrentTerritoryId,
             EorzeaTime.GetCurrentMinutesOfDay(DateTime.UtcNow),
-            config.ToSchedulerOptions(state.PlayerLevel),
+            BuildActiveSchedulerOptions(),
             Fuses,
             activeFates);
 
         if (next == null)
         {
-            Stop("当前筛选范围内没有更多可自动执行的目标，采集结束");
+            Stop(MountOnlyScope
+                ? "1-312 坐骑成就范围内没有更多可自动执行的目标，采集结束"
+                : "当前筛选范围内没有更多可自动执行的目标，采集结束");
             return;
         }
 
@@ -2084,7 +2163,7 @@ public sealed class Orchestrator : IDisposable
         }
 
         var latestNpc = catalog.FindNpc(npc.TriadRowId) ?? npc;
-        var allAccountedFor = latestNpc.Rewards.All(r => r.IsOwned || r.InInventory);
+        var allAccountedFor = AreTargetRewardsAccountedFor(latestNpc.Rewards);
 
         var shouldStopNpc = allAccountedFor
             || ConsecutiveLossesThisNpc >= config.MaxConsecutiveLosses
@@ -2126,7 +2205,7 @@ public sealed class Orchestrator : IDisposable
 
         RefreshCatalogNow();
         var latest = catalog.FindCombatTarget(duty.Key) ?? duty;
-        var allCardsObtained = latest.Rewards.All(r => r.IsOwned || r.InInventory);
+        var allCardsObtained = AreTargetRewardsAccountedFor(latest.Rewards);
         var maxLoops = Math.Clamp(config.MaxDutyLoopsPerTarget, 1, 99);
 
         if (dutyRunIssued)
@@ -2223,7 +2302,7 @@ public sealed class Orchestrator : IDisposable
             return;
         }
 
-        StatusMessage = $"AutoDuty 正在刷取 {duty.DisplayName}（第 {dutyLoopsCompleted + 1}/{maxLoops} 局，缺 {latest.MissingCardCount} 张卡）…";
+        StatusMessage = $"AutoDuty 正在刷取 {duty.DisplayName}（第 {dutyLoopsCompleted + 1}/{maxLoops} 局，缺 {CountActiveMissingRewards(latest.Rewards)} 张卡）…";
         Throttle(1500);
     }
 
@@ -2234,7 +2313,7 @@ public sealed class Orchestrator : IDisposable
 
         RefreshCatalogNow();
         var latest = catalog.FindCombatTarget(target.Key) ?? target;
-        if (latest.Rewards.All(r => r.IsOwned || r.InInventory))
+        if (AreTargetRewardsAccountedFor(latest.Rewards))
         {
             EnterPhase(OrchestratorPhase.RegisteringCards, $"FATE 幻卡已获取：{target.DisplayName}");
             return;

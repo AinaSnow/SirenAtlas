@@ -64,7 +64,7 @@ public sealed class Plugin : IDalamudPlugin
 
             commands.AddHandler(CommandName, new CommandInfo(OnCommand)
             {
-                HelpMessage = "打开 Siren Atlas 幻卡编排器；/satlas start 启动巡航；/satlas unlock 一键解锁前置；/satlas openpacks 自动开卡包；/satlas stop 急停。",
+                HelpMessage = "打开 Siren Atlas 幻卡编排器；/satlas start 启动巡航；/satlas mount 启动 1-312 坐骑成就专项巡航；/satlas unlock 一键解锁前置；/satlas openpacks 自动开卡包；/satlas stop 急停。",
             });
 
             pi.UiBuilder.Draw += mainWindow.Draw;
@@ -97,6 +97,12 @@ public sealed class Plugin : IDalamudPlugin
                 packOpener.Stop("启动主巡航");
                 mainWindow.Visible = true;
                 orchestrator.StartCampaign();
+                break;
+            case "mount":
+            case "312":
+                packOpener.Stop("启动 1-312 成就巡航");
+                mainWindow.Visible = true;
+                orchestrator.StartMountCampaign();
                 break;
             case "unlock":
                 packOpener.Stop("启动一键解锁");

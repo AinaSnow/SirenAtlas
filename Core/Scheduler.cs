@@ -13,22 +13,38 @@ public sealed class SchedulerOptions
     public bool IncludeFateDrops { get; set; } = true;
     public bool SkipCardsAvailableFromNpcInCombat { get; set; } = true;
     public int PlayerLevel { get; set; } = 100;
+    public IReadOnlySet<int>? TargetCardIds { get; set; }
 }
 
 public sealed class FuseTracker
 {
     private readonly Dictionary<string, string> skippedReasons = new(StringComparer.OrdinalIgnoreCase);
 
+    public int Version { get; private set; }
     public bool IsSkipped(string key) => skippedReasons.ContainsKey(key);
     public string? GetSkipReason(string key) => skippedReasons.GetValueOrDefault(key);
     public IReadOnlyDictionary<string, string> AllSkipped => skippedReasons;
-    public void MarkSkipped(string key, string reason) => skippedReasons[key] = reason;
-    public void ClearSkip(string key) => skippedReasons.Remove(key);
-    public void ClearAll() => skippedReasons.Clear();
+    public void MarkSkipped(string key, string reason) { skippedReasons[key] = reason; Version++; }
+    public void ClearSkip(string key) { if (skippedReasons.Remove(key)) Version++; }
+    public void ClearAll() { if (skippedReasons.Count > 0) { skippedReasons.Clear(); Version++; } }
 }
 
 public static class TargetScheduler
 {
+    public static int CountTargetMissingCards(NpcRewardCard[] rewards, IReadOnlySet<int>? targetCardIds)
+    {
+        var count = 0;
+        foreach (var r in rewards)
+        {
+            if (!r.IsOwned && (targetCardIds == null || targetCardIds.Contains(r.CardId)))
+                count++;
+        }
+        return count;
+    }
+
+    public static bool HasTargetMissingCards(NpcRewardCard[] rewards, IReadOnlySet<int>? targetCardIds) =>
+        CountTargetMissingCards(rewards, targetCardIds) > 0;
+
     public static NpcAvailability EvaluateNpc(
         NpcRecord npc,
         int currentEtMinutes,
@@ -36,7 +52,7 @@ public static class TargetScheduler
         FuseTracker fuses,
         uint currentTerritoryId)
     {
-        if (!npc.HasMissingCards)
+        if (!HasTargetMissingCards(npc.Rewards, options.TargetCardIds))
             return NpcAvailability.Completed;
 
         var key = NpcKey(npc.TriadRowId);
@@ -87,8 +103,11 @@ public static class TargetScheduler
         if (options.Mode is CampaignMode.CombatOnly or CampaignMode.NpcThenCombat)
         {
             var npcDropCardIds = options.SkipCardsAvailableFromNpcInCombat
-                ? npcs.Where(n => n.HasMissingCards && (n.IsUnlocked || (options.EnableQuestionableUnlock && n.IsQuestionableUnlockable)))
-                      .SelectMany(n => n.Rewards.Where(r => !r.IsOwned).Select(r => r.CardId))
+                ? npcs.Where(n => HasTargetMissingCards(n.Rewards, options.TargetCardIds)
+                                  && (n.IsUnlocked || (options.EnableQuestionableUnlock && n.IsQuestionableUnlockable)))
+                      .SelectMany(n => n.Rewards
+                          .Where(r => !r.IsOwned && (options.TargetCardIds == null || options.TargetCardIds.Contains(r.CardId)))
+                          .Select(r => r.CardId))
                       .ToHashSet()
                 : [];
             combatPick = SelectNextCombat(combats, currentTerritoryId, options, fuses, npcDropCardIds, activeFateIdsInWorld);
@@ -123,7 +142,8 @@ public static class TargetScheduler
                     : npc.AccessKind == NpcAccessKind.Battlehall ? 4
                     : 5;
 
-                var secondary = closingSoon ? closeInEt : -npc.MissingCardCount;
+                var missingForScope = CountTargetMissingCards(npc.Rewards, options.TargetCardIds);
+                var secondary = closingSoon ? closeInEt : -missingForScope;
                 ready.Add((npc, bucket, secondary));
             }
             else if (status == NpcAvailability.LockedUnlockable)
@@ -134,7 +154,7 @@ public static class TargetScheduler
 
         if (options.PrioritizeQuestionableUnlocks && unlockable.Count > 0)
         {
-            var next = unlockable.OrderByDescending(n => n.MissingCardCount).ThenBy(n => n.TriadRowId).First();
+            var next = unlockable.OrderByDescending(n => CountTargetMissingCards(n.Rewards, options.TargetCardIds)).ThenBy(n => n.TriadRowId).First();
             return new ScheduledTarget(
                 CollectionTrack.NpcDuel,
                 NpcKey(next.TriadRowId),
@@ -154,17 +174,18 @@ public static class TargetScheduler
                 .ThenBy(x => x.Npc.TriadRowId)
                 .First().Npc;
 
+            var bestMissing = CountTargetMissingCards(best.Rewards, options.TargetCardIds);
             var reason = best.MatchesTerritory(currentTerritoryId) ? "同地图优先"
                 : best.HasTimeWindow ? $"限时开放 (剩余 {EorzeaTime.EtMinutesToRealMinutes(EorzeaTime.EtMinutesUntilClose(best.StartTimeRaw, best.EndTimeRaw, currentEtMinutes)):F0}m)"
                 : best.AccessKind == NpcAccessKind.Battlehall ? "幻卡对局室集中清理"
-                : $"缺 {best.MissingCardCount} 张卡";
+                : $"缺 {bestMissing} 张卡";
 
             return new ScheduledTarget(CollectionTrack.NpcDuel, NpcKey(best.TriadRowId), best.Name, best.TerritoryTypeId, Npc: best, Reason: reason);
         }
 
         if (unlockable.Count > 0)
         {
-            var next = unlockable.OrderByDescending(n => n.MissingCardCount).ThenBy(n => n.TriadRowId).First();
+            var next = unlockable.OrderByDescending(n => CountTargetMissingCards(n.Rewards, options.TargetCardIds)).ThenBy(n => n.TriadRowId).First();
             return new ScheduledTarget(
                 CollectionTrack.NpcDuel,
                 NpcKey(next.TriadRowId),
@@ -193,11 +214,12 @@ public static class TargetScheduler
             IncludeBattlehall = options.IncludeBattlehall,
             IncludeMultiAreaRoutes = options.IncludeMultiAreaRoutes,
             PlayerLevel = options.PlayerLevel,
+            TargetCardIds = options.TargetCardIds,
         };
 
         var unlockable = npcs
             .Where(n => EvaluateNpc(n, currentEtMinutes, unlockOptions, fuses, currentTerritoryId) == NpcAvailability.LockedUnlockable)
-            .OrderByDescending(n => n.MissingCardCount)
+            .OrderByDescending(n => CountTargetMissingCards(n.Rewards, options.TargetCardIds))
             .ThenBy(n => n.TriadRowId)
             .FirstOrDefault();
 
@@ -226,10 +248,13 @@ public static class TargetScheduler
 
         foreach (var target in combats)
         {
-            if (!target.HasMissingCards || fuses.IsSkipped(target.Key))
+            if (!HasTargetMissingCards(target.Rewards, options.TargetCardIds) || fuses.IsSkipped(target.Key))
                 continue;
 
-            var remainingDistinct = target.Rewards.Count(r => !r.IsOwned && !skipCardIds.Contains(r.CardId));
+            var remainingDistinct = target.Rewards.Count(r =>
+                !r.IsOwned
+                && (options.TargetCardIds == null || options.TargetCardIds.Contains(r.CardId))
+                && !skipCardIds.Contains(r.CardId));
             if (remainingDistinct == 0)
                 continue;
 
